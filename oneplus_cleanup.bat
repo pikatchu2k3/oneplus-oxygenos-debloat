@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableDelayedExpansion
-set "APP_VERSION=0.9.8-beta"
+set "APP_VERSION=0.9.9-beta"
 title OnePlus Clean-Up v%APP_VERSION% - OxygenOS / ColorOS - per ADB
 color 0B
 REM ============================================================
@@ -351,7 +351,7 @@ set /a FAIL=0
 set /a SKIP=0
 set /a FROZ=0
 for %%p in (%APPOPS_LIST%) do (
-    for %%o in (RUN_ANY_IN_BACKGROUND RUN_IN_BACKGROUND WAKE_LOCK) do call :setop %%p %%o default
+    for %%o in (RUN_ANY_IN_BACKGROUND RUN_IN_BACKGROUND WAKE_LOCK) do call :setop %%p %%o allow
 )
 echo.
 echo Ergebnis: %OK% zurueckgesetzt, %FAIL% nicht uebernommen, %SKIP% nicht vorhanden
@@ -492,13 +492,17 @@ exit /b 0
 
 :offerremove
 REM Fallback, wenn OnePlus "pm disable-user" ignoriert (Antwort "new state: default").
-REM 1. "pm uninstall -k --user 0" entfernt das Paket nur fuer den Nutzer: Systemkopie und
-REM    Daten bleiben, "pm install-existing" holt es zurueck. Derselbe Weg wie bei Canta.
+REM 1. "pm uninstall -k --user 0" entfernt eine System-App nur fuer den Nutzer: Systemkopie und
+REM    Daten bleiben, "pm install-existing" holt sie zurueck. Derselbe Weg wie bei Canta.
+REM    Selbst installierte Apps haben keine Systemkopie, Android wuerde sie ganz loeschen.
+REM    Fuer sie gibt es deshalb nur Stilllegen (:offer_own).
 REM 2. Lehnt das Telefon auch das ab ("only root can delete system app for a particular
 REM    user", neuere OxygenOS), bleibt ohne Root nur Stilllegen (:neutralize).
 REM Nicht moeglich ueber adb: pm disable-until-used, pm hide, einzelne Komponenten
 REM abschalten - Android verweigert das dem Shell-Nutzer grundsaetzlich.
+call :issystem %~1
 echo.
+if not defined SYSAPP goto :offer_own
 echo     OnePlus laesst dieses Paket nicht einfrieren. Auswege ohne Root:
 echo       u = fuer den Nutzer ENTFERNEN - wie Canta (empfohlen)
 echo           Systemkopie und App-Daten bleiben, ein Werksreset bringt es zurueck
@@ -529,6 +533,7 @@ echo     Letzter Ausweg ohne Root: STILLLEGEN. Die App laesst sich dann nicht me
 echo     oeffnen und darf nicht im Hintergrund laufen; das System kann sie aber kurz
 echo     starten. Staerker: die Android-App dieses Projekts kann sie als
 echo     Geraeteinhaber verstecken ^(siehe android\README.md^).
+:offer_suspend
 set "RM="
 set /p "RM=    s = stilllegen / Enter = nichts: "
 if /i "%RM%"=="s" (
@@ -536,6 +541,21 @@ if /i "%RM%"=="s" (
     exit /b 0
 )
 echo     Nichts geaendert.
+exit /b 0
+
+:offer_own
+echo     Dieses Paket laesst sich nicht einfrieren. Es gehoert nicht zum System, sondern wurde
+echo     selbst installiert: Entfernen wuerde es ganz loeschen, zurueckholen ginge hier nicht.
+echo     Wer es loswerden will, deinstalliert es wie gewohnt auf dem Telefon.
+echo       s = STILLLEGEN - pausieren, beenden, Hintergrund verbieten
+echo           schwaecher als Einfrieren: das System kann die App kurz starten
+echo       rueckgaengig: Menue 4 oder hier in Menue 7 mit f
+goto :offer_suspend
+
+:issystem
+REM Setzt SYSAPP, wenn das Paket zum System gehoert (auch wenn es per Store aktualisiert wurde)
+set "SYSAPP="
+for /f "delims=" %%r in ('adb %DEVARG% shell pm list packages -s %~1') do if /i "%%r"=="package:%~1" set "SYSAPP=1"
 exit /b 0
 
 :neutralize
@@ -563,8 +583,9 @@ REM Erfolg zaehlt nur, wenn die App danach nicht mehr pausiert ist. Das Log raeu
 REM auf (Menue 4 liest stillgelegt.log gerade, waehrend es diese Marke aufruft).
 call :issuspended %~1
 if defined SUSP adb %DEVARG% shell pm unsuspend --user 0 %~1 >nul 2>nul
-adb %DEVARG% shell cmd appops set %~1 RUN_ANY_IN_BACKGROUND default >nul 2>nul
-adb %DEVARG% shell cmd appops set %~1 RUN_IN_BACKGROUND default >nul 2>nul
+REM "allow", nicht "default" - Grund siehe :setop
+adb %DEVARG% shell cmd appops set %~1 RUN_ANY_IN_BACKGROUND allow >nul 2>nul
+adb %DEVARG% shell cmd appops set %~1 RUN_IN_BACKGROUND allow >nul 2>nul
 adb %DEVARG% shell am set-standby-bucket --user 0 %~1 active >nul 2>nul
 call :issuspended %~1
 if defined SUSP (
@@ -800,7 +821,9 @@ set /a OK+=1
 exit /b 0
 
 :setop
-REM %1 Paket, %2 Op, %3 ignore/default. Prueft danach, ob der Wert wirklich gesetzt ist.
+REM %1 Paket, %2 Op, %3 ignore/allow. Prueft danach, ob der Wert wirklich gesetzt ist.
+REM Zuruecksetzen heisst "allow", nicht "default": Ab Werk sind alle drei Ops erlaubt. "default"
+REM speichert Android dagegen als eigenen Wert, und der gilt im Hintergrund als eingeschraenkt.
 call :haspkg %~1
 if not defined FOUND (
     set /a SKIP+=1
@@ -812,25 +835,47 @@ if /i "%~3"=="ignore" if defined FROZEN (
     set /a FROZ+=1
     exit /b 0
 )
+if /i "%~3"=="ignore" call :sharesuid %~1
+REM Bis v0.9.8 konnte die Sperre auf einer geteilten UID landen - dann hier zuruecknehmen
+if /i "%~3"=="ignore" if defined SHARED adb %DEVARG% shell cmd appops set --uid %~1 %~2 allow >nul 2>nul
 adb %DEVARG% shell cmd appops set %~1 %~2 %~3 >nul 2>nul
-if /i "%~3"=="default" adb %DEVARG% shell cmd appops set --uid %~1 %~2 default >nul 2>nul
+if /i "%~3"=="allow" adb %DEVARG% shell cmd appops set --uid %~1 %~2 allow >nul 2>nul
 call :readop %~1 %~2
-if /i "%~3"=="ignore" if not "%OPSTATE%"=="ignore" (
-    REM Manche Systeme werten nur den Modus der UID aus - dann dort setzen
+if /i "%~3"=="ignore" if not "%OPSTATE%"=="ignore" if not defined SHARED (
+    REM Manche Systeme werten nur den Modus der UID aus - dann dort setzen. Nur wenn das Paket
+    REM seine UID allein hat: sonst traefe die Sperre auch die anderen Pakete dieser UID.
     adb %DEVARG% shell cmd appops set --uid %~1 %~2 ignore >nul 2>nul
     call :readop %~1 %~2
 )
 set "OPGOOD="
 if /i "%~3"=="ignore" if "%OPSTATE%"=="ignore" set "OPGOOD=1"
-if /i "%~3"=="default" if not "%OPSTATE%"=="ignore" set "OPGOOD=1"
+if /i "%~3"=="allow" if not "%OPSTATE%"=="ignore" set "OPGOOD=1"
 if defined OPGOOD (
     echo   [op] %~1 %~2 = %~3
     set /a OK+=1
 ) else (
     echo   [X]  %~1 %~2  vom Telefon abgelehnt
     echo        Telefon meldet:!OPRAW!
+    if /i "%~3"=="ignore" if defined SHARED echo        UID mit anderen Paketen geteilt - fuer die ganze UID wird nicht gesperrt
     set /a FAIL+=1
 )
+exit /b 0
+
+:sharesuid
+REM Setzt SHARED, wenn sich das Paket seine UID mit anderen teilt oder unter einer System-UID
+REM laeuft (kleiner als 10000). Antwortet das Telefon nicht wie erwartet, gilt sie als geteilt.
+REM "--user 0": sonst nennt pm bei Arbeitsprofil oder App-Klon mehrere UIDs je Paket.
+if /i "%SHAREDOF%"=="%~1" exit /b 0
+set "SHAREDOF=%~1"
+set "SHARED=1"
+set "PUID="
+for /f "tokens=1,2" %%r in ('adb %DEVARG% shell pm list packages --user 0 -U %~1') do if /i "%%r"=="package:%~1" set "PUID=%%s"
+if not defined PUID exit /b 0
+set "PUID=%PUID:uid:=%"
+if %PUID% LSS 10000 exit /b 0
+set /a UCNT=0
+for /f "tokens=1 delims=:" %%r in ('adb %DEVARG% shell pm list packages --user 0 --uid %PUID%') do if "%%r"=="package" set /a UCNT+=1
+if %UCNT% EQU 1 set "SHARED="
 exit /b 0
 
 :prep

@@ -1,6 +1,6 @@
 # OnePlus OxygenOS & ColorOS Debloat (ADB)
 
-> ## ⚠️ PRE-RELEASE — v0.9.8-beta
+> ## ⚠️ PRE-RELEASE — v0.9.9-beta
 >
 > This is a **pre-release**. Things can break, and the package lists may not fit every model or region.
 >
@@ -82,8 +82,10 @@ German version: [README.de.md](README.de.md)
   `statistics.rom`, `logkit`, `onetrace`, `postmanservice`, `ocloud`. Survives reboots.
   Packages that are already frozen are skipped — they do not run anyway. Some OnePlus system packages refuse
   AppOps (answer `No operations` / `Default mode: allow`); ADB cannot force that. For those, freezing them via
-  menu 7 is the effective route.
-- **6 — AppOps reset**: sets those three ops back to `default`.
+  menu 7 is the effective route. If the lock only sticks for the whole uid, it is set there only when no other
+  package shares that uid.
+- **6 — AppOps reset**: allows those three ops again (`allow`, the factory state). Run it once if you used menu 6
+  in v0.9.8-beta or older: it set `default`, which Android still treats as restricted in the background.
 - **8 — Status**: post-update check, changes nothing. Shows per AppOp whether it is still blocked (`[ok]`) or
   allowed again (`[OFFEN]`), and which packages from `eingefroren.log` are active again. If something differs,
   just run 5 or 2/3/7 again. Under `[OFFEN]` the phone's raw answer is shown.
@@ -93,6 +95,7 @@ German version: [README.de.md](README.de.md)
   base (launcher, SystemUI, phone, settings) and the never-touch list cannot be frozen here, but they can be released.
   If the phone ignores the freeze (answer `new state: default`), the script shows the answer and offers
   `u` = **remove for the user** — the same method Canta uses. For a removed package, `f` brings it back.
+  Only system apps can be removed this way; for apps you installed yourself the script offers suspending only.
 
 ## How “freezing” works
 
@@ -118,6 +121,8 @@ adb shell pm install-existing --user 0 <package>      :: brings it back (menu 4,
 ```
 
 The APK stays in the system partition and the app data is kept (`-k`); a factory reset restores it as well.
+That only holds for system apps. An app you installed yourself has no system copy: Android would delete it
+completely, so menu 7 does not offer the removal for it.
 Menu 1 shows such packages as `[entfernt]`, menu 8 reports if an update brought one back.
 
 ### When removing is refused too: suspending
@@ -136,7 +141,7 @@ adb shell am set-standby-bucket --user 0 <package> restricted
 
 Weaker than freezing: the app cannot be opened and does not start on its own, but the system can still bind to
 it briefly. Success is checked via `dumpsys package` (`suspended=true`). Logged in `stillgelegt.log`; menu 4 and
-menu 7 -> `f` undo everything (`pm unsuspend`, app-ops `default`, bucket `active`), menu 1 shows `[stillgelegt]`,
+menu 7 -> `f` undo everything (`pm unsuspend`, app-ops `allow`, bucket `active`), menu 1 shows `[stillgelegt]`,
 menu 8 reports `[WIEDER AKTIV]`. `pm disable-until-used`, `pm hide` and disabling single components are not
 offered: Android refuses all three to the adb shell user. The Android app can additionally **hide** such apps as
 device owner (see [android/README.md](android/README.md)).

@@ -460,7 +460,7 @@ class DebloatEngine(
     }
 
     /**
-     * Up to 0.3.3 this app reset app-ops to `default`, and the PC script still does. Android stores that
+     * This app up to 0.3.3 and the PC script up to 0.9.8 reset app-ops to `default`. Android stores that
      * as a mode of its own and treats it as restricted, so "released" apps stayed limited in the
      * background. Finds such leftovers of [ops] and sets them to [OP_NEUTRAL]. The uid level cannot be
      * searched, so it is only looked at for [uidCandidates]. Returns the repaired packages.

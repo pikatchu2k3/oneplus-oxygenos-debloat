@@ -1,6 +1,6 @@
 # OnePlus OxygenOS & ColorOS Debloat (ADB)
 
-> ## ⚠️ VORABVERSION — v0.9.8-beta
+> ## ⚠️ VORABVERSION — v0.9.9-beta
 >
 > Das hier ist eine **Vorabversion**. Es kann haken, und die Paketlisten passen nicht zwangsläufig zu
 > jedem Modell und jeder Region.
@@ -84,8 +84,11 @@ English version: [README.md](README.md)
   `statistics.rom`, `logkit`, `onetrace`, `postmanservice`, `ocloud`. Überlebt Neustarts.
   Bereits eingefrorene Pakete werden übersprungen — sie laufen ohnehin nicht. Manche OnePlus-Systempakete
   lehnen App-Ops ab (Antwort `No operations` / `Default mode: allow`); das lässt sich per ADB nicht erzwingen.
-  Für diese Pakete ist Einfrieren über Menü 7 der wirksame Weg.
-- **6 — App-Ops Reset**: setzt diese drei Ops auf `default` zurück.
+  Für diese Pakete ist Einfrieren über Menü 7 der wirksame Weg. Greift die Sperre nur für die ganze UID, setzt
+  das Skript sie dort nur, wenn kein anderes Paket dieselbe UID nutzt.
+- **6 — App-Ops Reset**: erlaubt diese drei Ops wieder (`allow`, der Zustand ab Werk). Wer Menü 6 mit
+  v0.9.8-beta oder älter benutzt hat, führt es einmal erneut aus: Dort wurde `default` gesetzt, und das
+  behandelt Android im Hintergrund weiter als eingeschränkt.
 - **8 — Status**: Kontrolle nach einem System-Update, ändert nichts. Zeigt je App-Op, ob es noch gesperrt (`[ok]`)
   oder wieder erlaubt (`[OFFEN]`) ist, und welche Pakete aus `eingefroren.log` wieder aktiv sind. Bei Abweichungen
   einfach 5 bzw. 2/3/7 erneut ausführen. Bei `[OFFEN]` steht darunter die Rohantwort des Telefons.
@@ -96,6 +99,7 @@ English version: [README.md](README.md)
   „Nie anfassen“-Liste lassen sich hier nicht einfrieren, wohl aber freigeben.
   Ignoriert das Telefon das Einfrieren (Antwort `new state: default`), zeigt das Skript die Antwort und bietet
   `u` = **für den Nutzer entfernen** an — derselbe Weg wie bei Canta. Bei entfernten Paketen holt `f` sie zurück.
+  Das gilt nur für System-Apps; bei selbst installierten Apps bietet das Skript nur das Stilllegen an.
 
 ## Wie „einfrieren“ funktioniert
 
@@ -122,6 +126,8 @@ adb shell pm install-existing --user 0 <paket>      :: holt es zurück (Menü 4 
 
 Die APK bleibt in der Systempartition, die App-Daten bleiben erhalten (`-k`), ein Werksreset bringt es ebenfalls
 zurück. Menü 1 zeigt solche Pakete als `[entfernt]`, Menü 8 meldet, wenn ein Update eines zurückgebracht hat.
+Das gilt nur für System-Apps. Eine selbst installierte App hat keine Systemkopie: Android würde sie ganz löschen,
+deshalb bietet Menü 7 das Entfernen für sie nicht an.
 
 ### Wenn auch Entfernen abgelehnt wird: stilllegen
 
@@ -139,7 +145,7 @@ adb shell am set-standby-bucket --user 0 <paket> restricted
 
 Schwächer als Einfrieren: Die App lässt sich nicht öffnen und startet nicht von selbst, das System kann sie aber
 kurz binden. Der Erfolg wird über `dumpsys package` (`suspended=true`) geprüft. Protokoll: `stillgelegt.log`;
-Menü 4 und Menü 7 -> `f` machen alles rückgängig (`pm unsuspend`, App-Ops `default`, Standby-Stufe `active`),
+Menü 4 und Menü 7 -> `f` machen alles rückgängig (`pm unsuspend`, App-Ops `allow`, Standby-Stufe `active`),
 Menü 1 zeigt `[stillgelegt]`, Menü 8 meldet `[WIEDER AKTIV]`. `pm disable-until-used`, `pm hide` und das
 Abschalten einzelner Komponenten gibt es bewusst nicht: Android verweigert alle drei dem adb-Shell-Nutzer. Die
 Android-App kann solche Apps zusätzlich als Geräteinhaber **verstecken** (siehe [android/README.md](android/README.md)).

@@ -37,8 +37,8 @@
   tested on a device**):
   - **Releasing really lifts the background restriction.** App-ops were reset to `default`, which Android stores
     as a mode of its own and treats as restricted; released apps stayed limited in the background. They are now set
-    to `allow`. On the first connection the app looks once for such leftovers – also those of the PC script, which
-    still resets to `default` – and repairs them (listed in the log).
+    to `allow`. On the first connection the app looks once for such leftovers – also those of the PC script up to
+    v0.9.8-beta – and repairs them (listed in the log).
   - **"Remove" is only offered for system apps.** Android deletes an app the user installed completely, so the
     promised "Bring back" could never work. "Other ways" skips that step for them.
   - **Telemetry lock never hits a shared uid.** If the lock did not stick, it was set for the whole uid, which
@@ -63,6 +63,23 @@
 - **Android app 0.3.2-alpha:** the "Add apps" picker can filter by state – All, Active, Frozen, Suspended,
   Removed/hidden – with counts. The filters for switched-off apps always include system apps (nearly all of
   them are), and each row shows its state.
+
+## v0.9.9-beta — pre-release
+
+Three faults found while reviewing the Android app, which had them as well (checked against the AOSP 15 sources):
+
+- **Menus 4, 6 and 7 really lift the background restriction.** App-ops were reset to `default`. Android stores that
+  as a mode of its own and treats it as restricted, so released packages stayed limited in the background. They are
+  now set to `allow`, the factory state. **If you used menu 6 before, run it once more.** For an app that was
+  suspended and released with v0.9.8-beta, the Android app (0.4.0-alpha) repairs it on its first connection, or do it
+  by hand: `adb shell cmd appops set <package> RUN_ANY_IN_BACKGROUND allow`, and the same for `RUN_IN_BACKGROUND`.
+- **Menu 5 no longer locks a shared uid.** If the lock did not stick for the package, it was set for the whole uid,
+  which vendor services may share with other system parts (uid 1000, for example, with the settings). This now only
+  happens when the package has its uid to itself. Such a lock from an older version is taken back by menu 5 or 6.
+  Packages that are affected show up as refused; freezing them via menu 7 is the way to go.
+- **Menu 7 offers "remove" only for system apps.** An app you installed yourself has no system copy, so Android
+  deleted it completely and "bring back" could never work. Suspending is still offered for it.
+- Tested under Wine against a fake `adb`, old and new script side by side; not yet on a device.
 
 ## v0.9.8-beta — pre-release
 
