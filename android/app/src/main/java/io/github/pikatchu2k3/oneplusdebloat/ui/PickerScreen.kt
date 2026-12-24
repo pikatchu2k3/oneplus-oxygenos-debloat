@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -32,6 +33,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
@@ -68,6 +70,11 @@ enum class PickerSource {
     }
 }
 
+private const val PICKER_INTRO = "#intro"   // "#" cannot be part of a package name, the key of the app rows
+private const val PICKER_SEARCH = "#search"
+private const val PICKER_FILTERS = "#filters"
+private const val FIRST_RESULT = 3
+
 /**
  * Full-screen chooser for adding any installed app to the user's own list; [apps] is null while they
  * are being read. A screen instead of a dialog, so that it reliably keeps clear of the system bars and
@@ -101,6 +108,16 @@ internal fun PickerScreen(
     val sourceCounts = PickerSource.entries.associateWith { s -> searched.count { s.matches(it.isSystem) && filter.matches(it.state) } }
     val shown = searched.filter { filter.matches(it.state) && source.matches(it.isSystem) }
 
+    // While typing, the matches move up right below the search field instead of staying behind the keyboard.
+    val list = rememberLazyListState()
+    var scrolledFor by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(query) {
+        if (query == scrolledFor) return@LaunchedEffect
+        scrolledFor = query
+        val search = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == PICKER_SEARCH }?.size ?: 0
+        if (query.isBlank()) list.scrollToItem(0) else list.scrollToItem(FIRST_RESULT, -search)
+    }
+
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.padding(start = 4.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -111,47 +128,65 @@ internal fun PickerScreen(
                     enabled = picked.isNotEmpty(),
                 ) { Text(t.addCount(picked.size)) }
             }
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(t.pickerIntro, style = MaterialTheme.typography.bodyMedium)
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    leadingIcon = { Icon(Icons.Filled.Search, null) },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, t.clearSearch) }
-                    },
-                    placeholder = { Text(t.searchHint) },
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for (s in PickerSource.entries) {
-                        FilterChip(
-                            selected = source == s,
-                            onClick = { source = s },
-                            label = { Text(t.pickerSource(s, sourceCounts.getValue(s))) },
+            // Only the title and the search stay put. Intro and filters scroll away with the apps, otherwise
+            // they leave the list a few rows on small screens, with large fonts or above the keyboard.
+            LazyColumn(Modifier.weight(1f), state = list) {
+                item(key = PICKER_INTRO) {
+                    Text(
+                        t.pickerIntro,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                stickyHeader(key = PICKER_SEARCH) {
+                    Surface(Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = query, onValueChange = { query = it },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), singleLine = true,
+                            leadingIcon = { Icon(Icons.Filled.Search, null) },
+                            trailingIcon = {
+                                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, t.clearSearch) }
+                            },
+                            placeholder = { Text(t.searchHint) },
                         )
                     }
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for (f in PickerFilter.entries) {
-                        FilterChip(
-                            selected = filter == f,
-                            onClick = { filter = f },
-                            label = { Text(t.pickerFilter(f, stateCounts.getValue(f))) },
-                        )
+                item(key = PICKER_FILTERS) {
+                    Column {
+                        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                for (s in PickerSource.entries) {
+                                    FilterChip(
+                                        selected = source == s,
+                                        onClick = { source = s },
+                                        label = { Text(t.pickerSource(s, sourceCounts.getValue(s))) },
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                for (f in PickerFilter.entries) {
+                                    FilterChip(
+                                        selected = filter == f,
+                                        onClick = { filter = f },
+                                        label = { Text(t.pickerFilter(f, stateCounts.getValue(f))) },
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider()
                     }
                 }
-            }
-            HorizontalDivider()
-            if (apps == null) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            } else LazyColumn(Modifier.weight(1f)) {
-                if (shown.isEmpty()) {
+                if (apps == null) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    }
+                } else if (shown.isEmpty()) {
                     item {
                         Text(
                             if (query.isBlank()) t.pickerNothing else t.searchEmpty(query),
@@ -181,7 +216,7 @@ internal fun PickerScreen(
                         }
                     }
                 }
-                item {
+                if (apps != null) item {
                     // For packages that do not show up, e.g. ones already removed for the user.
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(t.manualAddTitle, fontWeight = FontWeight.SemiBold)

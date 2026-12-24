@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.pikatchu2k3.oneplusdebloat"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.4.0-alpha"
+        versionCode = 8
+        versionName = "0.4.1-alpha"
     }
 
     signingConfigs {
