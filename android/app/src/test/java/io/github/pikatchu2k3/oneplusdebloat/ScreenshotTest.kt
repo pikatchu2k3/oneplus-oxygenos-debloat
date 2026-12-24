@@ -34,7 +34,7 @@ import io.github.pikatchu2k3.oneplusdebloat.ui.HomeScreen
 import io.github.pikatchu2k3.oneplusdebloat.ui.MainViewModel
 import io.github.pikatchu2k3.oneplusdebloat.ui.OtherWaysDialog
 import io.github.pikatchu2k3.oneplusdebloat.ui.PickerApp
-import io.github.pikatchu2k3.oneplusdebloat.ui.PickerDialog
+import io.github.pikatchu2k3.oneplusdebloat.ui.PickerScreen
 import io.github.pikatchu2k3.oneplusdebloat.ui.Report
 import io.github.pikatchu2k3.oneplusdebloat.ui.ReportDialog
 import io.github.pikatchu2k3.oneplusdebloat.ui.TelemetryScreen
@@ -107,6 +107,9 @@ class ScreenshotTest {
         "com.oplus.statistics.rom", "com.oplus.onetrace", "com.facebook.services", "com.facebook.system",
     )
 
+    /** As loaded from the fake phone, without Shizuku. */
+    private fun viewOnly(): UiState = vm.ui.value
+
     private fun ready(): UiState = vm.ui.value.copy(shizuku = ShizukuState.READY, journalFrozen = frozenByUs)
 
     private fun shot(name: String, dark: Boolean = false, german: Boolean = true, content: @Composable () -> Unit) {
@@ -123,7 +126,7 @@ class ScreenshotTest {
 
     @Test
     fun home_notConnected() = shot("01_home_not_connected") {
-        HomeScreen(vm.ui.value, vm, {}, {}, {})
+        HomeScreen(viewOnly(), vm, {}, {}, {})
     }
 
     @Test
@@ -178,7 +181,7 @@ class ScreenshotTest {
 
     @Test
     fun detail_sheet_view_only() = shot("08_detail_view_only") {
-        val ui = vm.ui.value
+        val ui = viewOnly()
         AppsScreen(ui, vm, 1, {}, {})
         DetailSheet(ui.rows.getValue("com.oplus.encryption"), ui, vm, {}, {}, {}, {})
     }
@@ -201,7 +204,7 @@ class ScreenshotTest {
 
     @Test
     fun help() = shot("10_help") {
-        HelpScreen(vm.ui.value, vm)
+        HelpScreen(viewOnly(), vm)
     }
 
     // ---- apps the vendor will not let go
@@ -264,6 +267,26 @@ class ScreenshotTest {
         HelpScreen(ready(), vm)
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-420dpi", fontScale = 1.3f)
+    fun telemetry_large_font() = shot("20_telemetry_large_font") {
+        TelemetryScreen(ready(), vm, {})
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-420dpi", fontScale = 1.3f)
+    fun apps_selection_large_font() = shot("21_apps_selection_large_font") {
+        AppsScreen(ready().copy(selected = setOf(browser, "com.oplus.games")), vm, 0, {}, {})
+    }
+
+    @Test
+    fun detail_user_app() = shot("22_detail_user_app") {
+        val ui = ready()
+        val row = ui.rows.getValue(browser).copy(pkg = "com.example.notes", label = "Notizen", isSystem = false, entry = null)
+        AppsScreen(ui, vm, 2, {}, {})
+        DetailSheet(row, ui, vm, {}, {}, {}, {})
+    }
+
     /** Narrow phone, large font: the buttons above the custom list must wrap, not squeeze. */
     @Test
     @Config(qualifiers = "w360dp-h780dp-420dpi", fontScale = 1.3f)
@@ -282,6 +305,6 @@ class ScreenshotTest {
             PickerApp("com.android.traceur", "Ablaufverfolgung", true, PkgState.ACTIVE),
             PickerApp("com.beemdevelopment.aegis", "Aegis", false, PkgState.ACTIVE),
         )
-        PickerDialog(apps, emptySet(), vm, {})
+        PickerScreen(apps, emptySet(), vm, {}, {})
     }
 }

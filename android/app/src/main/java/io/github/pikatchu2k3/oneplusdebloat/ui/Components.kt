@@ -23,16 +23,21 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,12 +45,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.pikatchu2k3.oneplusdebloat.core.PkgState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
 fun AppIcon(pkg: String, label: String, vm: MainViewModel, size: Dp = 40.dp) {
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, pkg) {
-        value = withContext(Dispatchers.IO) { vm.iconOf(pkg)?.asImageBitmap() }
+    val bitmap by produceState(initialValue = vm.cachedIcon(pkg)?.asImageBitmap(), pkg) {
+        if (value == null) value = withContext(Dispatchers.IO) { vm.iconOf(pkg)?.asImageBitmap() }
     }
     val shape = RoundedCornerShape(size / 4)
     val current = bitmap
@@ -134,6 +140,24 @@ fun PackageName(pkg: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** Copies [text] and says so on the button itself: a snackbar would be hidden behind a sheet. */
+@Composable
+fun CopyButton(text: String) {
+    val t = LocalTxt.current
+    val context = LocalContext.current
+    var copied by remember(text) { mutableStateOf(false) }
+    if (copied) {
+        LaunchedEffect(Unit) {
+            delay(2_500)
+            copied = false
+        }
+    }
+    TextButton(onClick = {
+        copyToClipboard(context, text)
+        copied = true
+    }) { Text(if (copied) t.copied else t.copyCommand) }
+}
+
 fun openAppSettings(context: Context, pkg: String) {
     try {
         context.startActivity(
@@ -162,7 +186,7 @@ fun launchApp(context: Context, pkg: String): Boolean {
     }
 }
 
-fun copyToClipboard(context: Context, text: String) {
+private fun copyToClipboard(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     clipboard.setPrimaryClip(ClipData.newPlainText("adb", text))
 }

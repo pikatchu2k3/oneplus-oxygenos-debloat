@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.pikatchu2k3.oneplusdebloat.core.ListKind
 import io.github.pikatchu2k3.oneplusdebloat.core.PkgState
+import io.github.pikatchu2k3.oneplusdebloat.shizuku.ShizukuBackend
 
 /** Everything about one package: what it is, where it stands, and what can be done with it. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -89,7 +90,8 @@ fun DetailSheet(
             Text(
                 when {
                     description.isNotEmpty() -> description
-                    row.pkg in vm.catalog.critical -> t.criticalDescription
+                    row.pkg == ShizukuBackend.SHIZUKU_PACKAGE -> t.shizukuDescription
+                    row.pkg in vm.catalog.systemBase -> t.criticalDescription
                     else -> t.noDescription
                 },
                 style = MaterialTheme.typography.bodyLarge,
@@ -113,12 +115,14 @@ fun DetailSheet(
                 when (row.state) {
                     PkgState.ACTIVE -> if (canSwitchOff) {
                         Button(onClick = { onDismiss(); onFreeze() }, enabled = ui.ready) { Text(t.freeze) }
-                        OutlinedButton(onClick = { onDismiss(); onRemove() }, enabled = ui.ready) { Text(t.remove) }
+                        if (row.isSystem) {
+                            OutlinedButton(onClick = { onDismiss(); onRemove() }, enabled = ui.ready) { Text(t.remove) }
+                        }
                         OutlinedButton(onClick = { onDismiss(); onOtherWays() }, enabled = ui.ready) { Text(t.otherWays) }
                     }
                     PkgState.FROZEN -> {
                         Button(onClick = { vm.undo(row.pkg); onDismiss() }, enabled = ui.ready) { Text(t.thaw) }
-                        if (canSwitchOff) {
+                        if (canSwitchOff && row.isSystem) {
                             OutlinedButton(onClick = { onDismiss(); onRemove() }, enabled = ui.ready) { Text(t.remove) }
                         }
                     }
@@ -130,7 +134,7 @@ fun DetailSheet(
                         }
                     }
                     PkgState.REMOVED, PkgState.HIDDEN ->
-                        Button(onClick = { vm.undo(row.pkg); onDismiss() }, enabled = ui.ready) { Text(t.restore) }
+                        Button(onClick = { vm.undo(row.pkg); onDismiss() }, enabled = ui.canUndo(row)) { Text(t.restore) }
                     PkgState.NOT_PRESENT -> Unit
                 }
                 if (installed) {
@@ -139,11 +143,11 @@ fun DetailSheet(
                 if (inCustom) TextButton(onClick = { vm.removeCustom(row.pkg); onDismiss() }) { Text(t.removeFromList) }
             }
             if (row.state == PkgState.ACTIVE && canSwitchOff) {
-                Text(t.freezeVsRemove, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (row.isSystem) t.freezeVsRemove else t.userAppHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             // ---- without Shizuku: how to do the same by hand
-            if (!ui.ready && row.state != PkgState.NOT_PRESENT) {
+            if (!ui.canUndo(row) && row.state != PkgState.NOT_PRESENT) {
                 val command = when (row.state) {
                     PkgState.ACTIVE -> if (!canSwitchOff) null else "adb shell pm disable-user --user $user ${row.pkg}"
                     PkgState.FROZEN -> "adb shell pm enable --user $user ${row.pkg}"
@@ -161,10 +165,7 @@ fun DetailSheet(
                     Text(t.manualBody, style = MaterialTheme.typography.bodyMedium)
                     if (command != null) {
                         Text(command, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = {
-                            copyToClipboard(context, command)
-                            vm.notify(Message.COPIED)
-                        }) { Text(t.copyCommand) }
+                        CopyButton(command)
                     }
                 }
             }

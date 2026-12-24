@@ -114,7 +114,6 @@ fun HelpScreen(ui: UiState, vm: MainViewModel) {
 @Composable
 private fun OwnerCard(ui: UiState, vm: MainViewModel) {
     val t = LocalTxt.current
-    val context = LocalContext.current
     val o = ui.owner
     var confirmRelease by rememberSaveable { mutableStateOf(false) }
     Card(
@@ -140,10 +139,7 @@ private fun OwnerCard(ui: UiState, vm: MainViewModel) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!o.isOwner) {
                     FilledTonalButton(onClick = vm::setupOwner, enabled = ui.ready && !o.busy) { Text(t.ownerSetup) }
-                    TextButton(onClick = {
-                        copyToClipboard(context, vm.ownerCommand)
-                        vm.notify(Message.COPIED)
-                    }) { Text(t.copyCommand) }
+                    CopyButton(vm.ownerCommand)
                 } else {
                     OutlinedButton(onClick = { confirmRelease = true }, enabled = !o.busy) { Text(t.ownerRelease) }
                 }

@@ -39,6 +39,8 @@ class ShizukuBackend(context: Context) : ShellExecutor {
 
     @Volatile
     private var service: IShellService? = null
+
+    @Volatile
     private var bound = false
     private var started = false
 
@@ -53,7 +55,9 @@ class ShizukuBackend(context: Context) : ShellExecutor {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             service = if (binder != null && binder.pingBinder()) IShellService.Stub.asInterface(binder) else null
-            refresh()
+            // A dead binder is no connection: without this the app would wait for it forever.
+            if (service == null) bound = false
+            else refresh()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -104,12 +108,31 @@ class ShizukuBackend(context: Context) : ShellExecutor {
         service = null
     }
 
-    fun requestPermission() {
+    /**
+     * Lets Shizuku ask the user. Returns false if it will not ask any more because the user chose
+     * "deny and don't ask again"; access can then only be allowed inside the Shizuku app.
+     */
+    fun requestPermission(): Boolean {
         try {
-            if (Shizuku.pingBinder() && !Shizuku.isPreV11()) Shizuku.requestPermission(REQUEST_CODE)
+            if (Shizuku.pingBinder() && !Shizuku.isPreV11()) {
+                if (Shizuku.shouldShowRequestPermissionRationale()) return false
+                Shizuku.requestPermission(REQUEST_CODE)
+            }
         } catch (_: Throwable) {
             refresh()
         }
+        return true
+    }
+
+    /** Drops the helper service and starts it anew, for when connecting does not get anywhere. */
+    fun reconnect() {
+        try {
+            Shizuku.unbindUserService(serviceArgs, connection, true)
+        } catch (_: Throwable) {
+        }
+        service = null
+        bound = false
+        refresh()
     }
 
     /** Works out where we stand and binds the helper service when that becomes possible. */
@@ -133,6 +156,7 @@ class ShizukuBackend(context: Context) : ShellExecutor {
         _state.value = next
     }
 
+    @Synchronized
     private fun bind() {
         if (bound) return
         bound = true

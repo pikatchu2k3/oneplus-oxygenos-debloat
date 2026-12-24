@@ -1,5 +1,8 @@
 package io.github.pikatchu2k3.oneplusdebloat.core
 
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+
 /** Result of one shell command run with adb-shell rights. */
 data class ShellResult(val exitCode: Int, val output: String) {
     /** First non-blank line, for showing "the phone says: ..." to the user. */
@@ -46,9 +49,37 @@ enum class PkgState {
     SUSPENDED,
 }
 
+/**
+ * Runs "sh -c <command>" and returns "<exit code>\n<stdout and stderr>". A command that hangs is killed
+ * after [timeoutMs], so that a batch reports it and goes on instead of waiting forever.
+ */
+fun runShell(command: String, timeoutMs: Long = 60_000): String = try {
+    val process = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start()
+    process.outputStream.close()
+    val output = FutureTask { process.inputStream.bufferedReader().use { it.readText() } }
+    Thread(output, "shell-output").start()
+    if (process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+        "${process.exitValue()}\n${output.get(5, TimeUnit.SECONDS)}"
+    } else {
+        process.destroyForcibly()
+        "-1\nNo answer after ${timeoutMs / 1000} s"
+    }
+} catch (e: Exception) {
+    "-1\n${e.javaClass.simpleName}: ${e.message}"
+}
+
 /** Read-only view of the installed packages. Works without any special rights. */
 interface PackageSource {
     fun stateOf(pkg: String): PkgState
+
+    /**
+     * Part of the system image. Only these leave a copy behind when removed for the user; removing
+     * any other app deletes it for good, and `pm install-existing` cannot bring it back.
+     */
+    fun isSystemApp(pkg: String): Boolean
+
+    /** Runs under a platform uid or one shared with other packages: a uid-wide setting would hit all of them. */
+    fun sharesUid(pkg: String): Boolean
 }
 
 private val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")

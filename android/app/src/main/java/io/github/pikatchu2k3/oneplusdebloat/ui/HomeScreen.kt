@@ -3,6 +3,8 @@ package io.github.pikatchu2k3.oneplusdebloat.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
@@ -10,22 +12,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -38,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -47,6 +54,7 @@ import io.github.pikatchu2k3.oneplusdebloat.core.PkgState
 import io.github.pikatchu2k3.oneplusdebloat.shizuku.ShizukuBackend
 import io.github.pikatchu2k3.oneplusdebloat.shizuku.ShizukuState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     ui: UiState,
@@ -98,7 +106,13 @@ fun HomeScreen(
                     )
                 }
                 if (ui.drift.size > 8) Text(t.andMore(ui.drift.size - 8))
-                Button(onClick = vm::reapplyDrift, enabled = ui.ready) { Text(t.driftApply) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = vm::reapplyDrift, enabled = ui.ready) { Text(t.driftApply) }
+                    TextButton(
+                        onClick = vm::keepDrift,
+                        colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+                    ) { Text(t.driftKeep) }
+                }
                 if (!ui.ready) Text(t.needsShellShort, style = MaterialTheme.typography.bodySmall)
             }
         } else if (ui.loaded && ui.journalCount > 0) {
@@ -110,13 +124,13 @@ fun HomeScreen(
             ) { Text(t.allGoodBody) }
         }
 
-        InfoCard(icon = Icons.Filled.List, title = t.startTitle) {
+        InfoCard(icon = Icons.AutoMirrored.Filled.List, title = t.startTitle) {
             Text(t.startBody)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onOpenList(0) }) { Text(t.listSafe) }
                 FilledTonalButton(onClick = { onOpenList(2) }) { Text(t.listCustom) }
+                OutlinedButton(onClick = { bulk = true }) { Text(t.bulkButton) }
             }
-            OutlinedButton(onClick = { bulk = true }) { Text(t.bulkButton) }
         }
 
         InfoCard(icon = Icons.Filled.Refresh, title = t.resetTitle) {
@@ -167,6 +181,7 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConnectionCard(state: ShizukuState, vm: MainViewModel, onOpenHelp: () -> Unit) {
     val t = LocalTxt.current
@@ -180,7 +195,7 @@ private fun ConnectionCard(state: ShizukuState, vm: MainViewModel, onOpenHelp: (
         content = if (ready) LocalStateColors.current.onOk else scheme.onPrimaryContainer,
     ) {
         Text(t.connectionBody(state))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (state) {
                 ShizukuState.NOT_INSTALLED -> Button(onClick = {
                     openUrl(context, "https://play.google.com/store/apps/details?id=${ShizukuBackend.SHIZUKU_PACKAGE}")
@@ -189,7 +204,8 @@ private fun ConnectionCard(state: ShizukuState, vm: MainViewModel, onOpenHelp: (
                     launchApp(context, ShizukuBackend.SHIZUKU_PACKAGE)
                 }) { Text(t.openShizuku) }
                 ShizukuState.NEEDS_PERMISSION -> Button(onClick = vm::requestShizukuPermission) { Text(t.allowAccess) }
-                ShizukuState.CONNECTING, ShizukuState.READY -> Unit
+                ShizukuState.CONNECTING -> Button(onClick = vm::reconnectShizuku) { Text(t.retry) }
+                ShizukuState.READY -> Unit
             }
             if (!ready) TextButton(onClick = onOpenHelp) { Text(t.howTo) }
         }
@@ -198,9 +214,10 @@ private fun ConnectionCard(state: ShizukuState, vm: MainViewModel, onOpenHelp: (
 }
 
 @Composable
-private fun StatCard(value: String, label: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+private fun StatCard(value: String, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Card(
-        modifier = if (onClick != null) modifier.clickable(onClick = onClick) else modifier,
+        onClick = onClick,
+        modifier = modifier,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
@@ -252,10 +269,13 @@ private fun BulkDialog(ui: UiState, vm: MainViewModel, onDismiss: () -> Unit) {
 @Composable
 private fun BulkRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) },
+        // One target for the whole line, also for screen readers.
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Checkbox(checked = checked, onCheckedChange = onChange)
+        Checkbox(checked = checked, onCheckedChange = null)
         Text(label)
     }
 }

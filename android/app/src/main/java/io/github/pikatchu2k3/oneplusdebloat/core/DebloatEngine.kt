@@ -44,6 +44,9 @@ enum class Outcome {
     NOTHING_WORKED,
     NOT_PRESENT,
 
+    /** Not a system app: removing would delete it for good, so it is refused. */
+    NOT_RESTORABLE,
+
     /** System base or locked system component: freezing and removing are refused. */
     PROTECTED,
 
@@ -64,7 +67,10 @@ enum class Way {
     NEUTRALIZE,
 }
 
-/** One step of the "other ways": worked, skipped (device owner not set up) or the phone's answer. */
+/**
+ * One step of the "other ways": worked, skipped or the phone's answer. [Way.REMOVE] is skipped for apps
+ * that are not part of the system (gone for good), [Way.HIDE] while device owner is not set up.
+ */
 data class Attempt(val way: Way, val ok: Boolean, val skipped: Boolean = false, val phoneSays: String = "")
 
 data class ActionResult(
@@ -161,7 +167,8 @@ class DebloatEngine(
             PkgState.FROZEN -> Unit
         }
         val result = shell.exec("pm enable --user $userId $pkg")
-        return if (packages.stateOf(pkg) == PkgState.ACTIVE) {
+        // It may still be suspended underneath; that is a separate switch and not a failure of this one.
+        return if (packages.stateOf(pkg) != PkgState.FROZEN) {
             journal.unmarkFrozen(pkg)
             ActionResult(pkg, Outcome.THAWED)
         } else {
@@ -171,7 +178,8 @@ class DebloatEngine(
 
     /**
      * Removes the package for the current user only (`pm uninstall -k --user`), the way Canta does.
-     * The copy in the system image and the app data stay; [restore] brings it back.
+     * The copy in the system image and the app data stay; [restore] brings it back. Refused for apps
+     * that are not part of the system: they have no such copy, Android deletes them completely.
      */
     suspend fun remove(pkg: String): ActionResult {
         precheck(pkg, changing = true)?.let { return it }
@@ -184,6 +192,7 @@ class DebloatEngine(
             PkgState.HIDDEN -> return ActionResult(pkg, Outcome.HIDDEN)
             PkgState.ACTIVE, PkgState.FROZEN, PkgState.SUSPENDED -> Unit
         }
+        if (!packages.isSystemApp(pkg)) return ActionResult(pkg, Outcome.NOT_RESTORABLE)
         val result = shell.exec("pm uninstall -k --user $userId $pkg")
         return if (packages.stateOf(pkg) == PkgState.REMOVED) {
             journal.unmarkFrozen(pkg)
@@ -236,7 +245,10 @@ class DebloatEngine(
 
         val attempts = mutableListOf<Attempt>()
         val removed = remove(pkg)
-        attempts += Attempt(Way.REMOVE, removed.outcome == Outcome.REMOVED, phoneSays = removed.phoneSays)
+        attempts += Attempt(
+            Way.REMOVE, removed.outcome == Outcome.REMOVED,
+            skipped = removed.outcome == Outcome.NOT_RESTORABLE, phoneSays = removed.phoneSays,
+        )
         if (removed.outcome == Outcome.REMOVED) return ActionResult(pkg, Outcome.REMOVED, attempts = attempts)
 
         val hidden = hide(pkg)
@@ -337,15 +349,26 @@ class DebloatEngine(
      */
     private suspend fun liftNeutralize(pkg: String): String {
         var says = ""
-        if (packages.stateOf(pkg) == PkgState.SUSPENDED) {
+        // A frozen app can be suspended underneath, which its state does not show. If the suspension is
+        // ours it always has to go, or the app would come back unusable once it is released.
+        if (pkg in journal.neutralized || packages.stateOf(pkg) == PkgState.SUSPENDED) {
             says = shell.exec("pm unsuspend --user $userId $pkg").firstLine
         }
         if (pkg in journal.neutralized) {
-            for (op in NEUTRALIZE_OPS) shell.exec("cmd appops set $pkg $op default")
+            for (op in NEUTRALIZE_OPS) shell.exec("cmd appops set $pkg $op $OP_NEUTRAL")
             shell.exec("am set-standby-bucket --user $userId $pkg active")
             if (packages.stateOf(pkg) != PkgState.SUSPENDED) journal.unmarkNeutralized(pkg)
         }
         return says
+    }
+
+    /**
+     * The user wants to keep an app that came back (see [drift]): it is left running and no longer
+     * watched. Only a leftover background restriction from [neutralize] needs the shell to be lifted.
+     */
+    suspend fun keep(pkg: String) {
+        if (pkg in journal.neutralized) liftNeutralize(pkg)
+        forget(pkg)
     }
 
     private fun forget(pkg: String) {
@@ -404,8 +427,9 @@ class DebloatEngine(
     }
 
     /**
-     * Blocks (`ignore`) or resets (`default`) one app-op and reads it back.
-     * If the package-level mode does not stick, the uid-level mode is tried as well.
+     * Blocks (`ignore`) or resets ([OP_NEUTRAL]) one app-op and reads it back.
+     * If the package-level mode does not stick, the uid-level mode is tried as well - but only for a
+     * package that has its uid to itself. Many vendor services share one with half the system.
      */
     suspend fun setOp(pkg: String, op: String, block: Boolean): OpResult {
         if (!isValidPackageName(pkg) || !isValidOpName(op)) return OpResult(pkg, op, OpOutcome.NOT_PRESENT)
@@ -416,20 +440,49 @@ class DebloatEngine(
             PkgState.ACTIVE, PkgState.SUSPENDED -> Unit
         }
         if (block) {
+            val sharesUid = packages.sharesUid(pkg)
+            // Up to 0.3.3 the uid-level mode was set here no matter who else it hit; take that back.
+            if (sharesUid) shell.exec("cmd appops set --uid $pkg $op $OP_NEUTRAL")
             shell.exec("cmd appops set $pkg $op ignore")
             var raw = shell.exec("cmd appops get $pkg $op").output
-            if (!isOpBlocked(raw)) {
+            if (!isOpBlocked(raw) && !sharesUid) {
                 shell.exec("cmd appops set --uid $pkg $op ignore")
                 raw = shell.exec("cmd appops get $pkg $op").output
             }
             return if (isOpBlocked(raw)) OpResult(pkg, op, OpOutcome.BLOCKED)
             else OpResult(pkg, op, OpOutcome.REFUSED, flatten(raw))
         }
-        shell.exec("cmd appops set $pkg $op default")
-        shell.exec("cmd appops set --uid $pkg $op default")
+        shell.exec("cmd appops set $pkg $op $OP_NEUTRAL")
+        shell.exec("cmd appops set --uid $pkg $op $OP_NEUTRAL")
         val raw = shell.exec("cmd appops get $pkg $op").output
         return if (!isOpBlocked(raw)) OpResult(pkg, op, OpOutcome.RESET)
         else OpResult(pkg, op, OpOutcome.REFUSED, flatten(raw))
+    }
+
+    /**
+     * Up to 0.3.3 this app reset app-ops to `default`, and the PC script still does. Android stores that
+     * as a mode of its own and treats it as restricted, so "released" apps stayed limited in the
+     * background. Finds such leftovers of [ops] and sets them to [OP_NEUTRAL]. The uid level cannot be
+     * searched, so it is only looked at for [uidCandidates]. Returns the repaired packages.
+     */
+    suspend fun repairDefaultModes(ops: Collection<String>, uidCandidates: Collection<String>): Set<String> {
+        val repaired = sortedSetOf<String>()
+        for (op in ops.filter(::isValidOpName)) {
+            val answer = shell.exec("cmd appops query-op --user $userId $op default").output
+            for (pkg in answer.lineSequence().map { it.trim() }.filter(::isValidPackageName)) {
+                shell.exec("cmd appops set $pkg $op $OP_NEUTRAL")
+                repaired += pkg
+            }
+            for (pkg in uidCandidates.filter(::isValidPackageName)) {
+                if (packages.stateOf(pkg) == PkgState.NOT_PRESENT) continue
+                val raw = shell.exec("cmd appops get $pkg $op").output
+                if (raw.lineSequence().any { it.trim().startsWith("Uid mode: $op: default") }) {
+                    shell.exec("cmd appops set --uid $pkg $op $OP_NEUTRAL")
+                    repaired += pkg
+                }
+            }
+        }
+        return repaired
     }
 
     private fun precheck(pkg: String, changing: Boolean): ActionResult? = when {
@@ -442,6 +495,13 @@ class DebloatEngine(
     companion object {
         /** Background app-ops denied while an app is neutralized. */
         val NEUTRALIZE_OPS = listOf("RUN_ANY_IN_BACKGROUND", "RUN_IN_BACKGROUND")
+
+        /**
+         * What an app-op is set to when a block is lifted. All ops used here are allowed by default, and
+         * Android drops an entry that matches the default. Not `default`: that is stored as a mode of its
+         * own, and the system restricts everything that is not `allow` (AppStateTracker).
+         */
+        const val OP_NEUTRAL = "allow"
 
         private val OP_NAME = Regex("^[A-Z_]+$")
         fun isValidOpName(op: String) = OP_NAME.matches(op)

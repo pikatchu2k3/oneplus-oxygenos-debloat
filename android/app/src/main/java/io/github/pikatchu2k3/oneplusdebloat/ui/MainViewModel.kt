@@ -1,8 +1,9 @@
 package io.github.pikatchu2k3.oneplusdebloat.ui
 
 import android.app.Application
-import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.net.Uri
+import android.util.LruCache
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,18 +26,23 @@ import io.github.pikatchu2k3.oneplusdebloat.data.AndroidDeviceOwner
 import io.github.pikatchu2k3.oneplusdebloat.data.AndroidPackageSource
 import io.github.pikatchu2k3.oneplusdebloat.data.AppStore
 import io.github.pikatchu2k3.oneplusdebloat.data.DefaultRole
+import io.github.pikatchu2k3.oneplusdebloat.data.Installed
 import io.github.pikatchu2k3.oneplusdebloat.shizuku.ShizukuBackend
 import io.github.pikatchu2k3.oneplusdebloat.shizuku.ShizukuState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 /** One line in an app list. */
 data class AppRow(
@@ -62,10 +68,20 @@ data class PickerApp(val pkg: String, val label: String, val isSystem: Boolean, 
 
 enum class BatchKind { FREEZE, REMOVE, RESET, REAPPLY, HARD }
 
-data class Progress(val kind: BatchKind, val done: Int, val total: Int, val current: String)
+data class Progress(
+    val kind: BatchKind,
+    val done: Int,
+    val total: Int,
+    val current: String,
+    /** The user pressed stop; the current package is still finished. */
+    val stopping: Boolean = false,
+)
 
-/** What a batch did; shown in a result dialog. */
-data class Report(val kind: BatchKind, val results: List<ActionResult>) {
+/**
+ * What a batch did; shown in a result dialog. [notDone] counts the packages it did not get to because
+ * the user stopped it or the connection was lost.
+ */
+data class Report(val kind: BatchKind, val results: List<ActionResult>, val notDone: Int = 0) {
     fun count(vararg outcomes: Outcome) = results.count { it.outcome in outcomes }
     val ignored: List<ActionResult> get() = results.filter { it.outcome == Outcome.FREEZE_IGNORED }
     val failed: List<ActionResult>
@@ -116,9 +132,11 @@ data class UiState(
     val opsBusy: Boolean = false,
     val opsReport: OpsReport? = null,
     val log: List<String> = emptyList(),
+    /** The "add apps" chooser is open; [picker] stays null until the apps are read. */
+    val pickerOpen: Boolean = false,
     val picker: List<PickerApp>? = null,
-    /** One-shot message key for a snackbar. */
-    val message: Message? = null,
+    /** One-shot message for a snackbar. */
+    val notice: Notice? = null,
     val loaded: Boolean = false,
 ) {
     val ready: Boolean get() = shizuku == ShizukuState.READY
@@ -126,10 +144,31 @@ data class UiState(
     /** Everything this app switched off and "Reset everything" would undo. */
     val journalCount: Int
         get() = (journalFrozen + journalRemoved + journalHidden + journalNeutralized).size
+
+    /** Unhiding goes through the device policy API, so as device owner it works without Shizuku. */
+    fun canUndo(row: AppRow): Boolean = ready || (row.state == PkgState.HIDDEN && owner.isOwner)
+
     fun rowsOf(pkgs: List<String>): List<AppRow> = pkgs.mapNotNull { rows[it] }
 }
 
-enum class Message { NEEDS_SHELL, CONNECTION_LOST, IMPORTED, IMPORT_FAILED, NOTHING_SELECTED, COPIED }
+enum class Message {
+    NEEDS_SHELL,
+    CONNECTION_LOST,
+
+    /** Shizuku will not ask again; access has to be allowed inside its app. */
+    ACCESS_DENIED,
+    IMPORTED,
+    IMPORT_FAILED,
+    EXPORTED,
+    EXPORT_FAILED,
+    NOTHING_SELECTED,
+
+    /** Packages that were not taken over into the custom list because they are locked. */
+    LOCKED_LEFT_OUT,
+    BACKGROUND_REPAIRED,
+}
+
+data class Notice(val message: Message, val count: Int = 0)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val catalog: Catalog = Catalog.parse(app.assets.open("catalog.json").bufferedReader().use { it.readText() })
@@ -138,12 +177,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val shizuku = ShizukuBackend(app)
     private val owner = AndroidDeviceOwner(app)
     private val userId = android.os.Process.myUid() / 100_000
+    /** Never frozen or removed: the system base, Shizuku and this app itself - nobody could undo it. */
+    private val protectedPackages: Set<String> = catalog.protectedPackages + app.packageName
     private val engine = DebloatEngine(
-        shizuku, packages, store, catalog.protectedPackages, userId,
-        isDefaultApp = { packages.defaultRoleOf(it) != null },
+        shizuku, packages, store, protectedPackages, userId,
+        isDefaultApp = { it in packages.defaultRoles() },
         owner = owner,
     )
-    private val icons = ConcurrentHashMap<String, Bitmap>()
+    private val icons = object : LruCache<String, Bitmap>(ICON_CACHE_KB) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
+    }
+    private var refreshJob: Job? = null
+
+    @Volatile
+    private var stopRequested = false
 
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui
@@ -151,7 +198,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val safeIds = catalog.ofKind(ListKind.SAFE).map { it.id }
     val optionalIds = catalog.ofKind(ListKind.OPTIONAL).map { it.id }
     /** The "caution" tab: replaceable core apps first, then the locked system parts. */
-    val cautionIds = catalog.ofKind(ListKind.NEVER).sortedBy { it.locked }.map { it.id } + catalog.critical
+    val cautionIds = catalog.ofKind(ListKind.NEVER).sortedBy { it.locked }.map { it.id } + catalog.systemBase
     val userIdForCommands: Int get() = userId
     /** For `dpm set-device-owner` from a PC. */
     val ownerCommand: String get() = "adb shell " + OwnerSetup.command(userId, owner.component)
@@ -160,7 +207,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             shizuku.state.collect { s ->
                 _ui.update { it.copy(shizuku = s) }
-                if (s == ShizukuState.READY && _ui.value.ops == null) loadOps()
+                if (s == ShizukuState.READY) {
+                    if (_ui.value.ops == null) loadOps()
+                    if (!store.opsRepaired) repairOps()
+                }
             }
         }
         shizuku.start()
@@ -174,35 +224,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Re-reads everything that needs no shell: package states, journal, drift. */
     fun refresh() {
         shizuku.refresh()
-        viewModelScope.launch {
-            val snapshot = withContext(Dispatchers.IO) { buildRows() }
+        // Only the latest reading counts; an older one must not overwrite it when it finishes late.
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            val read = withContext(Dispatchers.IO) { readPhone() }
             _ui.update {
                 it.copy(
-                    rows = snapshot,
-                    custom = store.custom.sorted(),
+                    rows = read.rows,
+                    custom = read.custom,
                     journalFrozen = store.frozen,
                     journalRemoved = store.removed,
                     journalHidden = store.hidden,
                     journalNeutralized = store.neutralized,
-                    owner = it.owner.copy(isOwner = owner.isOwner),
-                    deviceFrozen = snapshot.values.filter { r -> r.state == PkgState.FROZEN || r.state == PkgState.SUSPENDED }
-                        .sortedBy { r -> r.label.lowercase() }.map { r -> r.pkg },
-                    deviceRemoved = snapshot.values.filter { r -> r.state == PkgState.REMOVED || r.state == PkgState.HIDDEN }
-                        .sortedBy { r -> r.label.lowercase() }.map { r -> r.pkg },
-                    drift = engine.drift(),
+                    owner = it.owner.copy(isOwner = read.isOwner),
+                    deviceFrozen = read.frozen,
+                    deviceRemoved = read.removed,
+                    drift = read.drift,
                     log = store.log,
-                    selected = it.selected.filter { p -> snapshot[p]?.bulkSelectable == true }.toSet(),
+                    selected = it.selected.filter { p -> read.rows[p]?.bulkSelectable == true }.toSet(),
                     loaded = true,
                 )
             }
         }
     }
 
+    private class Reading(
+        val rows: Map<String, AppRow>,
+        val custom: List<String>,
+        val frozen: List<String>,
+        val removed: List<String>,
+        val drift: List<DriftEntry>,
+        val isOwner: Boolean,
+    )
+
+    private fun readPhone(): Reading {
+        val rows = buildRows()
+        val byLabel = rows.values.sortedBy { it.label.lowercase() }
+        return Reading(
+            rows = rows,
+            custom = store.custom.sortedBy { rows[it]?.label?.lowercase() ?: it },
+            frozen = byLabel.filter { it.state == PkgState.FROZEN || it.state == PkgState.SUSPENDED }.map { it.pkg },
+            removed = byLabel.filter { it.state == PkgState.REMOVED || it.state == PkgState.HIDDEN }.map { it.pkg },
+            drift = engine.drift(),
+            isOwner = owner.isOwner,
+        )
+    }
+
     private fun buildRows(): Map<String, AppRow> {
-        val protectedPkgs = catalog.protectedPackages
+        val installed = packages.readAll()
+        val roles = packages.defaultRoles()
         val ids = LinkedHashSet<String>()
         ids += catalog.packages.map { it.id }
-        ids += catalog.critical
+        ids += catalog.systemBase
         ids += store.custom
         ids += store.frozen
         ids += store.removed
@@ -211,42 +284,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Also everything that is already disabled or removed on this phone - by the PC script,
         // Canta, the user or the factory - so the counters and the "Off" tab show the real picture.
         val own = getApplication<Application>().packageName
-        for (info in packages.allApps()) {
-            val pkg = info.packageName
-            if (pkg == own || pkg in ids || !isValidPackageName(pkg)) continue
-            if (packages.stateOf(info) != PkgState.ACTIVE) ids += pkg
+        for ((pkg, app) in installed) {
+            if (pkg != own && app.state != PkgState.ACTIVE && isValidPackageName(pkg)) ids += pkg
         }
-        return ids.associateWith { pkg ->
-            val info = packages.infoOf(pkg)
-            val entry = catalog.find(pkg)
-            AppRow(
-                pkg = pkg,
-                label = info?.let { packages.labelOf(it) }?.takeIf { it.isNotBlank() && it != pkg }
-                    ?: entry?.name?.takeIf { it.isNotBlank() } ?: pkg,
-                state = packages.stateOf(pkg),
-                isSystem = info != null && info.flags and ApplicationInfo.FLAG_SYSTEM != 0,
-                entry = entry,
-                isProtected = pkg in protectedPkgs,
-                isCaution = entry?.kind == ListKind.NEVER && !entry.locked,
-                defaultRole = packages.defaultRoleOf(pkg),
-            )
-        }
+        return ids.associateWith { pkg -> rowOf(pkg, installed[pkg], roles[pkg]) }
     }
 
+    private fun rowOf(pkg: String, app: Installed?, role: DefaultRole?): AppRow {
+        val entry = catalog.find(pkg)
+        return AppRow(
+            pkg = pkg,
+            label = app?.let { packages.labelOf(it.info) }?.takeIf { it.isNotBlank() && it != pkg }
+                ?: entry?.name?.takeIf { it.isNotBlank() } ?: pkg,
+            state = app?.state ?: PkgState.NOT_PRESENT,
+            isSystem = app?.isSystem == true,
+            entry = entry,
+            isProtected = pkg in protectedPackages,
+            isCaution = entry?.kind == ListKind.NEVER && !entry.locked,
+            defaultRole = role,
+        )
+    }
+
+    /** The icon if it was loaded before; spares a placeholder flashing by while scrolling. */
+    fun cachedIcon(pkg: String): Bitmap? = icons.get(pkg)
+
     fun iconOf(pkg: String): Bitmap? {
-        icons[pkg]?.let { return it }
+        cachedIcon(pkg)?.let { return it }
         val info = packages.infoOf(pkg) ?: return null
         return try {
-            info.loadIcon(getApplication<Application>().packageManager).toBitmap(96, 96).also { icons[pkg] = it }
+            info.loadIcon(getApplication<Application>().packageManager).toBitmap(ICON_PX, ICON_PX)
+                .also { icons.put(pkg, it) }
         } catch (_: Exception) {
             null
         }
     }
 
-    fun requestShizukuPermission() = shizuku.requestPermission()
+    fun requestShizukuPermission() {
+        if (!shizuku.requestPermission()) notify(Message.ACCESS_DENIED)
+    }
 
-    fun consumeMessage() = _ui.update { it.copy(message = null) }
-    fun notify(message: Message) = _ui.update { it.copy(message = message) }
+    fun reconnectShizuku() = shizuku.reconnect()
+
+    /** Call once [notice] was shown; a newer one stays. */
+    fun consumeNotice(notice: Notice) = _ui.update { if (it.notice === notice) it.copy(notice = null) else it }
+    private fun notify(message: Message, count: Int = 0) = _ui.update { it.copy(notice = Notice(message, count)) }
     fun dismissReport() = _ui.update { it.copy(report = null) }
     fun dismissOpsReport() = _ui.update { it.copy(opsReport = null) }
 
@@ -281,12 +362,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun switchOffHard(pkgs: Collection<String>) = batch(BatchKind.HARD, pkgs.toList()) { engine.switchOffHard(it) }
 
     /** Release, bring back or unhide - whichever way the package was switched off. */
-    fun undo(pkg: String) = batch(BatchKind.RESET, listOf(pkg), silent = true) { engine.undo(it) }
+    fun undo(pkg: String) {
+        val row = _ui.value.rows[pkg]
+        val needsShell = row == null || !_ui.value.canUndo(row)
+        batch(BatchKind.RESET, listOf(pkg), silent = true, needsShell = needsShell) { engine.undo(it) }
+    }
 
     fun resetAll() = batch(BatchKind.RESET, engine.journalAll) { engine.undo(it) }
 
     /** Switches off again, the same way as before, whatever an update brought back. */
     fun reapplyDrift() = batch(BatchKind.REAPPLY, _ui.value.drift.map { it.pkg }) { engine.reapply(it) }
+
+    /** The other answer to an update bringing apps back: leave them on and stop asking. */
+    fun keepDrift() {
+        val pkgs = _ui.value.drift.map { it.pkg }
+        viewModelScope.launch {
+            val left = withContext(Dispatchers.IO) {
+                pkgs.count { pkg ->
+                    try {
+                        engine.keep(pkg)
+                        false
+                    } catch (_: ShellUnavailableException) {
+                        true
+                    }
+                }
+            }
+            if (left > 0) notify(Message.NEEDS_SHELL)
+            refresh()
+        }
+    }
+
+    /** Ends the running batch after the package it is working on. */
+    fun stopBatch() {
+        stopRequested = true
+        _ui.update { it.copy(progress = it.progress?.copy(stopping = true)) }
+    }
 
     // ---- device owner (optional, for the "other ways")
 
@@ -332,7 +442,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            results.filter { it.changedSomething || it.isFailure }.forEach(::log)
+            withContext(Dispatchers.IO) { results.filter { it.changedSomething || it.isFailure }.forEach(::log) }
             // Never give up device owner while an app is still hidden - nobody could bring it back.
             val released = store.hidden.isEmpty() && withContext(Dispatchers.IO) { owner.release() }
             _ui.update {
@@ -349,25 +459,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         kind: BatchKind,
         pkgs: List<String>,
         silent: Boolean = false,
+        needsShell: Boolean = true,
         action: suspend (String) -> ActionResult,
     ) {
         if (pkgs.isEmpty()) {
             notify(Message.NOTHING_SELECTED)
             return
         }
-        if (!shizuku.isReady) {
+        if (needsShell && !shizuku.isReady) {
             notify(Message.NEEDS_SHELL)
             return
         }
         if (_ui.value.progress != null) return
+        stopRequested = false
         viewModelScope.launch {
             val results = mutableListOf<ActionResult>()
             try {
-                pkgs.forEachIndexed { i, pkg ->
-                    _ui.update { it.copy(progress = Progress(kind, i, pkgs.size, pkg)) }
-                    val r = withContext(Dispatchers.IO) { action(pkg) }
-                    results += r
-                    if (r.changedSomething || r.isFailure) log(r)
+                for ((i, pkg) in pkgs.withIndex()) {
+                    if (stopRequested) break
+                    _ui.update { it.copy(progress = Progress(kind, i, pkgs.size, pkg, stopRequested)) }
+                    results += withContext(Dispatchers.IO) {
+                        action(pkg).also { if (it.changedSomething || it.isFailure) log(it) }
+                    }
                 }
             } catch (_: ShellUnavailableException) {
                 notify(Message.CONNECTION_LOST)
@@ -375,8 +488,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update {
                 it.copy(
                     progress = null,
-                    selected = it.selected - pkgs.toSet(),
-                    report = if (silent && results.none { r -> r.isFailure }) it.report else Report(kind, results),
+                    // What was not reached stays ticked, so the batch can be continued.
+                    selected = it.selected - results.map { r -> r.pkg }.toSet(),
+                    report = if (results.isEmpty() || (silent && results.none { r -> r.isFailure })) it.report
+                    else Report(kind, results, notDone = pkgs.size - results.size),
                 )
             }
             refresh()
@@ -441,34 +556,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---- custom list
-
-    fun loadPicker() {
+    /** Once per phone: lifts background limits that earlier versions left behind when releasing apps. */
+    private fun repairOps() {
         viewModelScope.launch {
-            val apps = withContext(Dispatchers.IO) {
-                val protectedPkgs = catalog.protectedPackages
-                val own = getApplication<Application>().packageName
-                packages.allApps()
-                    .filter { it.packageName !in protectedPkgs && it.packageName != own && isValidPackageName(it.packageName) }
-                    .map {
-                        PickerApp(
-                            pkg = it.packageName,
-                            label = packages.labelOf(it),
-                            isSystem = it.flags and ApplicationInfo.FLAG_SYSTEM != 0,
-                            state = packages.stateOf(it.packageName),
-                        )
+            val repaired = try {
+                withContext(Dispatchers.IO) {
+                    val ops = (DebloatEngine.NEUTRALIZE_OPS + catalog.appOps).distinct()
+                    engine.repairDefaultModes(ops, catalog.appOpsPackages).also { pkgs ->
+                        for (pkg in pkgs) store.appendLog("${now()}  BACKGROUND_REPAIRED  $pkg")
+                        store.markOpsRepaired()
                     }
-                    .sortedBy { it.label.lowercase() }
+                }
+            } catch (_: ShellUnavailableException) {
+                return@launch   // next time
             }
-            _ui.update { it.copy(picker = apps) }
+            if (repaired.isNotEmpty()) {
+                _ui.update { it.copy(log = store.log) }
+                notify(Message.BACKGROUND_REPAIRED, repaired.size)
+            }
         }
     }
 
-    fun closePicker() = _ui.update { it.copy(picker = null) }
+    // ---- custom list
+
+    fun openPicker() {
+        _ui.update { it.copy(pickerOpen = true) }
+        viewModelScope.launch {
+            val apps = withContext(Dispatchers.IO) {
+                packages.readAll().filterKeys { it !in protectedPackages && isValidPackageName(it) }
+                    .map { (pkg, app) -> PickerApp(pkg, packages.labelOf(app.info), app.isSystem, app.state) }
+                    .sortedBy { it.label.lowercase() }
+            }
+            _ui.update { if (it.pickerOpen) it.copy(picker = apps) else it }
+        }
+    }
+
+    fun closePicker() = _ui.update { it.copy(pickerOpen = false, picker = null) }
 
     fun addCustom(pkgs: Collection<String>) {
-        val protectedPkgs = catalog.protectedPackages
-        store.addCustom(pkgs.filter { isValidPackageName(it) && it !in protectedPkgs })
+        val allowed = pkgs.filter { isValidPackageName(it) && it !in protectedPackages }
+        store.addCustom(allowed)
+        if (allowed.size < pkgs.size) notify(Message.LOCKED_LEFT_OUT, pkgs.size - allowed.size)
         refresh()
     }
 
@@ -478,19 +606,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
-    fun exportCustom(): String = CustomList.encode(store.custom)
+    fun exportCustom(target: Uri) {
+        viewModelScope.launch {
+            val ok = onFile {
+                val out = resolver.openOutputStream(target) ?: throw IOException("no stream")
+                out.use { it.write(CustomList.encode(store.custom).toByteArray()) }
+                true
+            }
+            notify(if (ok == true) Message.EXPORTED else Message.EXPORT_FAILED)
+        }
+    }
 
-    fun importCustom(text: String) {
-        val names = try {
-            CustomList.decode(text)
+    fun importCustom(source: Uri) {
+        viewModelScope.launch {
+            val names = onFile {
+                val input = resolver.openInputStream(source) ?: throw IOException("no stream")
+                CustomList.decode(input.use { readLimited(it) }.decodeToString())
+            }.orEmpty()
+            val allowed = names.filter { it !in protectedPackages }
+            if (allowed.isEmpty()) {
+                notify(Message.IMPORT_FAILED)
+            } else {
+                store.addCustom(allowed)
+                notify(Message.IMPORTED, allowed.size)
+                refresh()
+            }
+        }
+    }
+
+    private val resolver get() = getApplication<Application>().contentResolver
+
+    /** Runs [work] off the main thread; null if the file could not be read, written or understood. */
+    private suspend fun <T> onFile(work: () -> T): T? = withContext(Dispatchers.IO) {
+        try {
+            work()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            emptyList()
+            null
         }
-        if (names.isEmpty()) {
-            notify(Message.IMPORT_FAILED)
-        } else {
-            addCustom(names)
-            notify(Message.IMPORTED)
+    }
+
+    /** A list is a few kilobytes; whatever is much larger was picked by mistake and is not read whole. */
+    private fun readLimited(input: InputStream): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) return out.toByteArray()
+            out.write(buffer, 0, n)
+            if (out.size() > MAX_IMPORT_BYTES) throw IOException("file too large")
         }
+    }
+
+    private companion object {
+        const val ICON_PX = 128
+        const val ICON_CACHE_KB = 16 * 1024
+        const val MAX_IMPORT_BYTES = 1_000_000
     }
 }

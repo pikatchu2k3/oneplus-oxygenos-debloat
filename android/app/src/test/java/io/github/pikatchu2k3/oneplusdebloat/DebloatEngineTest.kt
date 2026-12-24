@@ -23,6 +23,8 @@ import org.junit.Test
  * A phone that answers the way the real OnePlus devices in the bug reports did:
  * some packages ignore `pm disable-user` ("new state: default"), some ignore `appops set`
  * ("No operations."), and `appops get` prints a "Uid mode:" line before the package line.
+ * As in AOSP, `appops set ... default` is stored like any other mode (only `allow`, the default of the
+ * ops used here, clears an entry), and a frozen package can be suspended underneath.
  */
 private class FakePhone : ShellExecutor, PackageSource {
     val states = mutableMapOf<String, PkgState>()
@@ -37,9 +39,14 @@ private class FakePhone : ShellExecutor, PackageSource {
     val pkgOps = mutableMapOf<String, String>()
     val uidOps = mutableMapOf<String, String>()
     val commands = mutableListOf<String>()
+    val userApps = mutableSetOf<String>()
+    val sharedUid = mutableSetOf<String>()
+    private val suspendedUnderneath = mutableSetOf<String>()
 
     override val isReady = true
     override fun stateOf(pkg: String) = states[pkg] ?: PkgState.NOT_PRESENT
+    override fun isSystemApp(pkg: String) = pkg !in userApps
+    override fun sharesUid(pkg: String) = pkg in sharedUid
 
     override suspend fun exec(command: String): ShellResult {
         commands += command
@@ -49,12 +56,13 @@ private class FakePhone : ShellExecutor, PackageSource {
                 val pkg = w.last()
                 if (pkg in ignoresDisable) ShellResult(0, "Package $pkg new state: default\n")
                 else {
+                    if (states[pkg] == PkgState.SUSPENDED) suspendedUnderneath += pkg
                     states[pkg] = PkgState.FROZEN
                     ShellResult(0, "Package $pkg new state: disabled-user\n")
                 }
             }
             command.startsWith("pm enable --user 0 ") -> {
-                states[w.last()] = PkgState.ACTIVE
+                states[w.last()] = if (w.last() in suspendedUnderneath) PkgState.SUSPENDED else PkgState.ACTIVE
                 ShellResult(0, "Package ${w.last()} new state: enabled\n")
             }
             command.startsWith("pm uninstall -k --user 0 ") -> {
@@ -74,7 +82,8 @@ private class FakePhone : ShellExecutor, PackageSource {
                 }
             }
             command.startsWith("pm unsuspend --user 0 ") -> {
-                states[w.last()] = PkgState.ACTIVE
+                suspendedUnderneath -= w.last()
+                if (states[w.last()] == PkgState.SUSPENDED) states[w.last()] = PkgState.ACTIVE
                 ShellResult(0, "Package ${w.last()} new suspended state: false\n")
             }
             command.startsWith("pm unhide --user 0 ") -> {
@@ -96,16 +105,20 @@ private class FakePhone : ShellExecutor, PackageSource {
             command.startsWith("cmd appops set --uid ") -> {
                 val (pkg, op, mode) = Triple(w[4], w[5], w[6])
                 if (pkg !in refusesAppOps) {
-                    if (mode == "default") uidOps.remove("$pkg $op") else uidOps["$pkg $op"] = mode
+                    if (mode == "allow") uidOps.remove("$pkg $op") else uidOps["$pkg $op"] = mode
                 }
                 ShellResult(0, "")
             }
             command.startsWith("cmd appops set ") -> {
                 val (pkg, op, mode) = Triple(w[3], w[4], w[5])
                 if (pkg !in refusesAppOps && pkg !in uidOnlyAppOps) {
-                    if (mode == "default") pkgOps.remove("$pkg $op") else pkgOps["$pkg $op"] = mode
+                    if (mode == "allow") pkgOps.remove("$pkg $op") else pkgOps["$pkg $op"] = mode
                 }
                 ShellResult(0, "")
+            }
+            command.startsWith("cmd appops query-op --user 0 ") -> {
+                val hits = pkgOps.filter { (key, mode) -> key.endsWith(" " + w[5]) && mode == w[6] }.keys
+                ShellResult(0, if (hits.isEmpty()) "No operations.\n" else hits.joinToString("") { it.substringBefore(' ') + "\n" })
             }
             command.startsWith("cmd appops get ") -> {
                 val key = "${w[3]} ${w[4]}"
@@ -311,6 +324,59 @@ class DebloatEngineTest {
         assertTrue(phone.commands.isEmpty())
     }
 
+    @Test
+    fun aSharedUidIsNeverBlockedAsAWhole() = runTest {
+        phone.states[stats] = PkgState.ACTIVE
+        phone.uidOnlyAppOps += stats
+        phone.sharedUid += stats
+        phone.uidOps["$stats $wake"] = "ignore"   // left behind by an earlier version
+        assertEquals(OpOutcome.REFUSED, engine.setOp(stats, wake, block = true).outcome)
+        assertTrue(phone.uidOps.isEmpty())
+    }
+
+    @Test
+    fun liftingABlockLeavesNoDefaultModeBehind() = runTest {
+        phone.states[stats] = PkgState.ACTIVE
+        engine.setOp(stats, wake, block = true)
+        engine.setOp(stats, wake, block = false)
+        // "default" would be stored, and Android restricts everything that is not "allow".
+        assertFalse(phone.commands.any { it.startsWith("cmd appops set") && it.endsWith("default") })
+        assertTrue(phone.pkgOps.isEmpty() && phone.uidOps.isEmpty())
+    }
+
+    @Test
+    fun leftoverDefaultModesOfEarlierVersionsAreRepaired() = runTest {
+        phone.states[stats] = PkgState.ACTIVE
+        phone.states[browser] = PkgState.ACTIVE
+        phone.pkgOps["$browser RUN_ANY_IN_BACKGROUND"] = "default"
+        phone.pkgOps["$egg RUN_ANY_IN_BACKGROUND"] = "ignore"   // the user's own setting
+        phone.uidOps["$stats $wake"] = "default"
+        assertEquals(setOf(browser, stats), engine.repairDefaultModes(listOf("RUN_ANY_IN_BACKGROUND", wake), listOf(stats)))
+        assertEquals(mapOf("$egg RUN_ANY_IN_BACKGROUND" to "ignore"), phone.pkgOps.toMap())
+        assertTrue(phone.uidOps.isEmpty())
+    }
+
+    // ---- apps the user installed
+
+    @Test
+    fun userAppsAreNotRemovedBecauseNobodyCouldBringThemBack() = runTest {
+        phone.states[egg] = PkgState.ACTIVE
+        phone.userApps += egg
+        assertEquals(Outcome.NOT_RESTORABLE, engine.remove(egg).outcome)
+        assertTrue(phone.commands.isEmpty())
+        assertEquals(Outcome.FROZEN, engine.freeze(egg).outcome)
+    }
+
+    @Test
+    fun otherWaysSkipRemovingForUserApps() = runTest {
+        phone.states[egg] = PkgState.ACTIVE
+        phone.userApps += egg
+        val r = engine.switchOffHard(egg)
+        assertEquals(Outcome.NEUTRALIZED, r.outcome)
+        assertTrue(r.attempts.first { it.way == Way.REMOVE }.skipped)
+        assertFalse(phone.commands.any { it.startsWith("pm uninstall") })
+    }
+
     // ---- other ways
 
     @Test
@@ -436,6 +502,34 @@ class DebloatEngineTest {
         assertEquals(Outcome.FROZEN, engine.freeze(browser).outcome)
         assertTrue(journal.neutralized.isEmpty())
         assertTrue(phone.pkgOps.isEmpty())
+        // The suspension must be gone as well, or the app would come back unusable.
+        assertEquals(Outcome.THAWED, engine.undo(browser).outcome)
+        assertEquals(PkgState.ACTIVE, phone.stateOf(browser))
+    }
+
+    @Test
+    fun releasingAnAppSomeoneElseSuspendedIsNoFailure() = runTest {
+        phone.states[egg] = PkgState.SUSPENDED   // paused by Digital Wellbeing, then frozen here
+        engine.freeze(egg)
+        assertEquals(Outcome.THAWED, engine.undo(egg).outcome)
+        assertEquals(PkgState.SUSPENDED, phone.stateOf(egg))
+        assertTrue(journal.frozen.isEmpty())
+    }
+
+    @Test
+    fun keepingAnAppThatCameBackEndsTheReminder() = runTest {
+        phone.states[egg] = PkgState.ACTIVE
+        engine.freeze(egg)
+        lockedByVendor(browser)
+        engine.switchOffHard(browser)
+        phone.states[egg] = PkgState.ACTIVE
+        phone.states[browser] = PkgState.ACTIVE
+        assertEquals(2, engine.drift().size)
+        engine.keep(egg)
+        engine.keep(browser)
+        assertTrue(engine.drift().isEmpty())
+        assertTrue(phone.pkgOps.isEmpty())
+        assertEquals(PkgState.ACTIVE, phone.stateOf(egg))
     }
 
     @Test

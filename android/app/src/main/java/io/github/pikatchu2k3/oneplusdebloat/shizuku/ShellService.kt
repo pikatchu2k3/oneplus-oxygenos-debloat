@@ -2,6 +2,7 @@ package io.github.pikatchu2k3.oneplusdebloat.shizuku
 
 import androidx.annotation.Keep
 import io.github.pikatchu2k3.oneplusdebloat.IShellService
+import io.github.pikatchu2k3.oneplusdebloat.core.runShell
 import kotlin.system.exitProcess
 
 /**
@@ -15,12 +16,5 @@ class ShellService @Keep constructor() : IShellService.Stub() {
         exitProcess(0)
     }
 
-    override fun exec(command: String): String = try {
-        val process = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        val code = process.waitFor()
-        "$code\n$output"
-    } catch (e: Exception) {
-        "-1\n${e.javaClass.simpleName}: ${e.message}"
-    }
+    override fun exec(command: String): String = runShell(command)
 }

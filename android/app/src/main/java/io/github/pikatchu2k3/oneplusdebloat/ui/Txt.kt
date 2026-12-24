@@ -26,12 +26,16 @@ interface Txt {
     val notNow: String
     val add: String
     val refresh: String
+    val retry: String
+    val stop: String
+    val stopping: String
+    val clearSearch: String
     val howTo: String
     val searchHint: String
     val systemApp: String
     fun andMore(n: Int): String
     fun phoneSays(text: String): String
-    fun message(m: Message): String
+    fun message(notice: Notice): String
 
     // states
     val stateActive: String
@@ -52,11 +56,15 @@ interface Txt {
     fun listIntro(tab: Int): String
     fun listSummary(present: Int, all: Int): String
     fun showMissing(n: Int): String
+    fun onlyActive(n: Int): String
+    fun searchEmpty(query: String): String
     fun selectAllActive(n: Int): String
     val selectNone: String
     fun selectedCount(n: Int): String
     val listEmpty: String
     val customEmpty: String
+    val offEmpty: String
+    val pickerNothing: String
     val addApps: String
     val importList: String
     val exportList: String
@@ -75,6 +83,7 @@ interface Txt {
     val systemSettings: String
     val removeFromList: String
     val freezeVsRemove: String
+    val userAppHint: String
     val protectedHint: String
     val cautionHint: String
     val cautionTitle: String
@@ -84,10 +93,12 @@ interface Txt {
     fun defaultHint(role: DefaultRole): String
     fun reportDefaultApp(n: Int): String
     val criticalDescription: String
+    val shizukuDescription: String
     val noDescription: String
     val manualTitle: String
     val manualBody: String
     val copyCommand: String
+    val copied: String
     val needsShellShort: String
 
     // batch dialogs
@@ -99,6 +110,8 @@ interface Txt {
     val reportIgnoredBody: String
     fun reportFailedTitle(n: Int): String
     fun reportProtected(n: Int): String
+    fun reportNotRestorable(n: Int): String
+    fun reportNotDone(n: Int): String
     fun tryOtherWays(n: Int): String
     fun removeTitle(n: Int): String
     val removeBody: String
@@ -152,6 +165,7 @@ interface Txt {
     fun driftTitle(n: Int): String
     val driftBody: String
     val driftApply: String
+    val driftKeep: String
     val allGoodTitle: String
     val allGoodBody: String
     val startTitle: String
@@ -215,18 +229,27 @@ object De : Txt {
     override val notNow = "Nicht jetzt"
     override val add = "Hinzufügen"
     override val refresh = "Aktualisieren"
+    override val retry = "Erneut versuchen"
+    override val stop = "Stopp"
+    override val stopping = "Stoppe …"
+    override val clearSearch = "Suche leeren"
     override val howTo = "So geht's"
     override val searchHint = "Name oder Paket suchen"
     override val systemApp = "System-App"
     override fun andMore(n: Int) = "… und $n weitere"
     override fun phoneSays(text: String) = "Telefon meldet: $text"
-    override fun message(m: Message) = when (m) {
+    override fun message(notice: Notice) = when (notice.message) {
         Message.NEEDS_SHELL -> "Dafür muss Shizuku verbunden sein (siehe Start)."
         Message.CONNECTION_LOST -> "Verbindung zu Shizuku verloren. Shizuku neu starten und erneut versuchen."
-        Message.IMPORTED -> "Liste importiert."
+        Message.ACCESS_DENIED -> "Shizuku fragt nicht mehr nach, weil der Zugriff dauerhaft abgelehnt wurde. In der Shizuku-App unter „Autorisierte Anwendungen“ erlauben."
+        Message.IMPORTED -> if (notice.count == 1) "1 App importiert." else "${notice.count} Apps importiert."
         Message.IMPORT_FAILED -> "Die Datei enthält keine gültige Liste."
         Message.NOTHING_SELECTED -> "Nichts zu tun."
-        Message.COPIED -> "Befehl kopiert."
+        Message.EXPORTED -> "Liste gespeichert."
+        Message.EXPORT_FAILED -> "Die Liste konnte nicht gespeichert werden."
+        Message.LOCKED_LEFT_OUT -> "Nicht hinzugefügt: Teil der System-Basis oder von dieser App benötigt."
+        Message.BACKGROUND_REPAIRED -> (if (notice.count == 1) "Bei 1 App" else "Bei ${notice.count} Apps") +
+            " eine übrig gebliebene Hintergrund-Einschränkung aufgehoben."
     }
 
     override val stateActive = "aktiv"
@@ -259,11 +282,15 @@ object De : Txt {
     }
     override fun listSummary(present: Int, all: Int) = "$present von $all auf diesem Telefon vorhanden"
     override fun showMissing(n: Int) = "Nicht vorhandene zeigen ($n)"
+    override fun onlyActive(n: Int) = "Nur aktive ($n)"
+    override fun searchEmpty(query: String) = "Nichts gefunden für „${query.trim()}“."
     override fun selectAllActive(n: Int) = "Alle aktiven wählen ($n)"
     override val selectNone = "Auswahl aufheben"
     override fun selectedCount(n: Int) = "$n ausgewählt"
     override val listEmpty = "Keine Einträge. Auf diesem Telefon ist von dieser Liste nichts (mehr) vorhanden."
     override val customEmpty = "Noch leer. Tippe auf „Apps hinzufügen“, um installierte Apps auszuwählen."
+    override val offEmpty = "Nichts abgeschaltet. Auf diesem Telefon ist gerade keine App eingefroren, stillgelegt, entfernt oder versteckt."
+    override val pickerNothing = "Keine App passt zu diesen Filtern."
     override val addApps = "Apps hinzufügen"
     override val importList = "Importieren"
     override val exportList = "Exportieren"
@@ -291,6 +318,7 @@ object De : Txt {
     override val systemSettings = "App-Info öffnen"
     override val removeFromList = "Aus meiner Liste nehmen"
     override val freezeVsRemove = "Einfrieren ist der sanfte Weg. Manche Telefone ignorieren das bei einzelnen System-Apps – dann hilft „Entfernen“ (für dich deinstallieren, jederzeit zurückholbar). Lehnt das Telefon auch das ab, probiert „Andere Wege …“ alles, was ohne Root geht."
+    override val userAppHint = "Selbst installierte App: Einfrieren geht, „Entfernen“ nicht – das Telefon behielte keine Kopie zum Zurückholen. Willst du sie ganz loswerden, deinstalliere sie über „App-Info öffnen“."
     override val protectedHint = "Gesperrt: Teil der System-Basis. Die App friert sie nicht ein und entfernt sie nicht, weil das Telefon ohne sie nicht mehr startet oder bedienbar ist."
     override val cautionHint = "Vorsicht: Kern-App. Nur einfrieren, wenn eine andere App diese Aufgabe übernimmt."
     override val cautionTitle = "Kern-App wirklich abschalten?"
@@ -310,10 +338,12 @@ object De : Txt {
     }
     override fun reportDefaultApp(n: Int) = "$n übersprungen, weil sie gerade Standard-App des Telefons sind (Tastatur, Telefon, SMS oder Startbildschirm). Erst Ersatz als Standard festlegen."
     override val criticalDescription = "Teil der System-Basis (Oberfläche, Einstellungen, Telefonie oder Installer). Ohne sie ist das Telefon nicht mehr bedienbar."
+    override val shizukuDescription = "Shizuku gibt dieser App die Rechte zum Einfrieren und Freigeben. Wäre es abgeschaltet, könntest du hier nichts mehr rückgängig machen."
     override val noDescription = "Zu dieser App gibt es keine Beschreibung – sie steht in keiner der vorbereiteten Listen. Friere nur ein, was du kennst; im Zweifel hilft eine Suche nach dem Paketnamen."
     override val manualTitle = "Ohne Shizuku"
     override val manualBody = "Die App darf ohne Shizuku nichts ändern. Du kannst es selbst tun: über „App-Info öffnen“ → „Deaktivieren“ (falls das Telefon den Knopf anbietet) oder am PC mit diesem ADB-Befehl:"
     override val copyCommand = "Befehl kopieren"
+    override val copied = "Kopiert ✓"
     override val needsShellShort = "Dafür muss Shizuku verbunden sein (Start → Verbindung)."
 
     override fun progressTitle(kind: BatchKind) = when (kind) {
@@ -344,6 +374,9 @@ object De : Txt {
     override val reportIgnoredBody = "Das Telefon nimmt den Befehl an, lässt die App aber aktiv. Das ist eine Sperre des Herstellers. „Andere Wege“ probiert dann Entfernen, Verstecken und Stilllegen – alles lässt sich rückgängig machen."
     override fun reportFailedTitle(n: Int) = "$n fehlgeschlagen"
     override fun reportProtected(n: Int) = "$n gesperrte System-Apps wurden übersprungen."
+    override fun reportNotRestorable(n: Int) = (if (n == 1) "1 App nicht entfernt" else "$n Apps nicht entfernt") +
+        ": Sie gehören nicht zum System, das Telefon behielte also keine Kopie zum Zurückholen. Einfrieren geht; zum Löschen normal über die App-Info deinstallieren."
+    override fun reportNotDone(n: Int) = if (n == 1) "1 App nicht mehr bearbeitet." else "$n Apps nicht mehr bearbeitet."
     override fun tryOtherWays(n: Int) = if (n == 1) "Andere Wege versuchen" else "Andere Wege für diese $n"
     override fun removeTitle(n: Int) = if (n == 1) "App entfernen?" else "$n Apps entfernen?"
     override val removeBody = "Die App wird nur für dich deinstalliert (wie bei Canta). Die Kopie im System und die App-Daten bleiben erhalten. Rückgängig: „Zurückholen“ in der App-Ansicht oder „Alles zurücksetzen“ auf der Startseite – ein Werksreset bringt sie ebenfalls zurück."
@@ -363,6 +396,7 @@ object De : Txt {
         Outcome.RESTORED -> "zurückgeholt"
         Outcome.RESTORE_FAILED -> "Zurückholen hat nicht geklappt"
         Outcome.NOT_PRESENT -> "nicht vorhanden"
+        Outcome.NOT_RESTORABLE -> "nicht entfernt (keine System-App, wäre endgültig)"
         Outcome.PROTECTED -> "gesperrt (System-Basis)"
         Outcome.DEFAULT_APP -> "ist gerade Standard-App"
         Outcome.INVALID_NAME -> "ungültiger Paketname"
@@ -372,7 +406,7 @@ object De : Txt {
     override fun otherWaysTitle(n: Int) = if (n == 1) "App auf anderem Weg abschalten?" else "$n Apps auf anderem Weg abschalten?"
     override val otherWaysBody = "Das Telefon lässt diese App nicht normal abschalten. Die App probiert der Reihe nach diese Wege und hört beim ersten auf, der wirklich wirkt – jeder wird am Telefon nachgeprüft:"
     override fun otherWaysSteps(owner: Boolean) = listOf(
-        "1. Für dich entfernen – wie Canta. Die Kopie im System und die Daten bleiben.",
+        "1. Für dich entfernen – wie Canta, nur bei System-Apps. Die Kopie im System und die Daten bleiben.",
         if (owner) "2. Als Geräteinhaber verstecken – ein anderer Weg, den Hersteller oft nicht sperren."
         else "2. Als Geräteinhaber verstecken – wird übersprungen, weil nicht eingerichtet (Hilfe → Geräteinhaber).",
         "3. Stilllegen – pausieren, beenden, Hintergrund verbieten. Die App lässt sich nicht mehr öffnen; schwächer als Einfrieren.",
@@ -386,6 +420,7 @@ object De : Txt {
     }
     override fun attemptLine(a: Attempt) = when {
         a.ok -> "✓ ${wayName(a.way)}"
+        a.skipped && a.way == Way.REMOVE -> "– ${wayName(a.way)}: übersprungen (keine System-App, wäre endgültig)"
         a.skipped -> "– ${wayName(a.way)}: übersprungen (nicht eingerichtet)"
         a.phoneSays.isNotEmpty() -> "✗ ${wayName(a.way)} – Telefon meldet: ${a.phoneSays}"
         else -> "✗ ${wayName(a.way)} – vom Telefon ignoriert"
@@ -453,6 +488,7 @@ object De : Txt {
     override fun driftTitle(n: Int) = if (n == 1) "1 App ist wieder aktiv" else "$n Apps sind wieder aktiv"
     override val driftBody = "Diese Apps hattest du eingefroren oder entfernt. Etwas – meist ein System-Update – hat sie zurückgebracht:"
     override val driftApply = "Erneut anwenden"
+    override val driftKeep = "Aktiv lassen"
     override val allGoodTitle = "Alles noch wie eingestellt"
     override val allGoodBody = "Alle von dir eingefrorenen und entfernten Apps sind weiterhin aus. Nach einem System-Update lohnt sich ein Blick hierher."
     override val startTitle = "Loslegen"
@@ -544,7 +580,7 @@ object De : Txt {
             listOf(
                 "Einfrieren (pm disable-user) ist der Standard: Die App bleibt installiert, ist aber abgeschaltet.",
                 "Manche Hersteller-Apps lassen sich nicht einfrieren – das Telefon nimmt den Befehl an und lässt die App trotzdem aktiv (z. B. der Hersteller-Browser). Dann bietet die App „Entfernen“ an.",
-                "Entfernen (pm uninstall -k --user) deinstalliert die App nur für dich. Die Kopie im System und die App-Daten bleiben. „Zurückholen“ stellt sie wieder her, ein Werksreset ebenfalls. Diesen Weg nutzt auch die App Canta.",
+                "Entfernen (pm uninstall -k --user) deinstalliert die App nur für dich. Die Kopie im System und die App-Daten bleiben. „Zurückholen“ stellt sie wieder her, ein Werksreset ebenfalls. Diesen Weg nutzt auch die App Canta. Das geht nur bei System-Apps: Von selbst installierten Apps bliebe keine Kopie, deshalb bietet die App es dort nicht an.",
                 "Neuere OxygenOS-Versionen lehnen bei manchen System-Apps auch das Entfernen ab („only root can delete system app for a particular user“). Dann hilft „Andere Wege …“: Entfernen, Verstecken als Geräteinhaber (falls eingerichtet, siehe unten) und als Letztes Stilllegen.",
                 "Stilllegen (pm suspend, dazu Hintergrund verboten und Standby-Stufe „eingeschränkt“) ist schwächer: Die App lässt sich nicht öffnen und startet nicht von selbst, das System kann sie aber kurz binden. Mehr geht ohne Root nicht – pm disable-until-used, pm hide und das Abschalten einzelner Bausteine verweigert Android der Shell grundsätzlich.",
             ),
@@ -561,14 +597,14 @@ object De : Txt {
         HelpTopic(
             "Nach einem System-Update",
             listOf(
-                "Updates aktivieren manchmal Apps wieder oder installieren entfernte neu. Die Startseite zeigt das an und bietet „Erneut anwenden“.",
+                "Updates aktivieren manchmal Apps wieder oder installieren entfernte neu. Die Startseite zeigt das an und bietet „Erneut anwenden“. Mit „Aktiv lassen“ behältst du sie und wirst nicht mehr daran erinnert.",
                 "Auch die Telemetrie-Sperren können zurückgesetzt werden – ein Blick in den Tab „Telemetrie“ zeigt den Stand.",
             ),
         ),
         HelpTopic(
             "Was die App nie anfasst",
             listOf(
-                "Gesperrt ist nur die System-Basis: Oberfläche, Einstellungen, Telefonie-Dienst, Installer und drei Systembausteine. Ohne sie startet das Telefon nicht mehr oder ist nicht bedienbar.",
+                "Gesperrt ist nur die System-Basis: Oberfläche, Einstellungen, Telefonie-Dienst, Berechtigungen, Netzwerk, Installer und einige Systembausteine. Ohne sie startet das Telefon nicht mehr oder ist nicht bedienbar. Dazu kommen Shizuku und diese App selbst – ohne sie ließe sich nichts mehr rückgängig machen.",
                 "Kern-Apps wie Telefon, SMS, Kontakte, Kalender, Gmail und Gboard stehen im Tab „Vorsicht“. Du kannst sie abschalten, wenn du Ersatz hast. Die App verweigert es nur, solange eine davon die Standard-App ist – dasselbe gilt für jede andere Tastatur, Telefon-, SMS- oder Launcher-App.",
                 "Bei allem anderen entscheidest du. Lies die Beschreibung, besonders in der Liste „Optional“: Der Private Safe zum Beispiel ist eingefroren nicht mehr erreichbar.",
             ),
@@ -600,18 +636,27 @@ object En : Txt {
     override val notNow = "Not now"
     override val add = "Add"
     override val refresh = "Refresh"
+    override val retry = "Try again"
+    override val stop = "Stop"
+    override val stopping = "Stopping …"
+    override val clearSearch = "Clear search"
     override val howTo = "How to"
     override val searchHint = "Search name or package"
     override val systemApp = "System app"
     override fun andMore(n: Int) = "… and $n more"
     override fun phoneSays(text: String) = "Phone says: $text"
-    override fun message(m: Message) = when (m) {
+    override fun message(notice: Notice) = when (notice.message) {
         Message.NEEDS_SHELL -> "Shizuku has to be connected for this (see Home)."
         Message.CONNECTION_LOST -> "Lost the connection to Shizuku. Restart Shizuku and try again."
-        Message.IMPORTED -> "List imported."
+        Message.ACCESS_DENIED -> "Shizuku no longer asks because access was denied for good. Allow it in the Shizuku app under “Authorized applications”."
+        Message.IMPORTED -> if (notice.count == 1) "1 app imported." else "${notice.count} apps imported."
         Message.IMPORT_FAILED -> "The file does not contain a valid list."
         Message.NOTHING_SELECTED -> "Nothing to do."
-        Message.COPIED -> "Command copied."
+        Message.EXPORTED -> "List saved."
+        Message.EXPORT_FAILED -> "The list could not be saved."
+        Message.LOCKED_LEFT_OUT -> "Not added: part of the system base or needed by this app."
+        Message.BACKGROUND_REPAIRED -> "Lifted a leftover background restriction on " +
+            if (notice.count == 1) "1 app." else "${notice.count} apps."
     }
 
     override val stateActive = "active"
@@ -644,11 +689,15 @@ object En : Txt {
     }
     override fun listSummary(present: Int, all: Int) = "$present of $all present on this phone"
     override fun showMissing(n: Int) = "Show missing ($n)"
+    override fun onlyActive(n: Int) = "Only active ($n)"
+    override fun searchEmpty(query: String) = "Nothing found for “${query.trim()}”."
     override fun selectAllActive(n: Int) = "Select all active ($n)"
     override val selectNone = "Clear selection"
     override fun selectedCount(n: Int) = "$n selected"
     override val listEmpty = "No entries. Nothing from this list is present on this phone (any more)."
     override val customEmpty = "Still empty. Tap “Add apps” to choose installed apps."
+    override val offEmpty = "Nothing is switched off. No app on this phone is frozen, suspended, removed or hidden right now."
+    override val pickerNothing = "No app matches these filters."
     override val addApps = "Add apps"
     override val importList = "Import"
     override val exportList = "Export"
@@ -676,6 +725,7 @@ object En : Txt {
     override val systemSettings = "Open app info"
     override val removeFromList = "Take off my list"
     override val freezeVsRemove = "Freezing is the gentle way. Some phones ignore it for certain system apps – then “Remove” helps (uninstall for you, can be brought back any time). If the phone refuses that too, “Other ways …” tries everything that works without root."
+    override val userAppHint = "An app you installed yourself: it can be frozen, but not “removed” – the phone would keep no copy to bring back. To get rid of it completely, uninstall it through “Open app info”."
     override val protectedHint = "Locked: part of the system base. The app neither freezes nor removes it because the phone would no longer boot or be usable without it."
     override val cautionHint = "Caution: core app. Only freeze it if another app takes over its job."
     override val cautionTitle = "Really switch off a core app?"
@@ -695,10 +745,12 @@ object En : Txt {
     }
     override fun reportDefaultApp(n: Int) = "$n skipped because they are the phone's default app right now (keyboard, phone, SMS or home screen). Set a replacement as default first."
     override val criticalDescription = "Part of the system base (interface, settings, telephony or installer). Without it the phone becomes unusable."
+    override val shizukuDescription = "Shizuku gives this app the rights to freeze and release. If it were switched off, you could not undo anything here any more."
     override val noDescription = "There is no description for this app – it is on none of the prepared lists. Only freeze what you know; when in doubt, search for the package name."
     override val manualTitle = "Without Shizuku"
     override val manualBody = "Without Shizuku the app may not change anything. You can do it yourself: “Open app info” → “Disable” (if the phone offers the button), or on a PC with this ADB command:"
     override val copyCommand = "Copy command"
+    override val copied = "Copied ✓"
     override val needsShellShort = "Shizuku has to be connected for this (Home → connection)."
 
     override fun progressTitle(kind: BatchKind) = when (kind) {
@@ -729,6 +781,9 @@ object En : Txt {
     override val reportIgnoredBody = "The phone accepts the command but keeps the app active. That is a vendor lock. “Other ways” then tries removing, hiding and suspending – all of it can be undone."
     override fun reportFailedTitle(n: Int) = "$n failed"
     override fun reportProtected(n: Int) = "$n locked system apps were skipped."
+    override fun reportNotRestorable(n: Int) = (if (n == 1) "1 app not removed" else "$n apps not removed") +
+        ": not part of the system, so the phone would keep no copy to bring back. Freezing works; to delete, uninstall normally through the app info."
+    override fun reportNotDone(n: Int) = if (n == 1) "1 app was not processed any more." else "$n apps were not processed any more."
     override fun tryOtherWays(n: Int) = if (n == 1) "Try other ways" else "Other ways for these $n"
     override fun removeTitle(n: Int) = if (n == 1) "Remove app?" else "Remove $n apps?"
     override val removeBody = "The app is uninstalled for you only (like Canta does). The copy in the system and the app data are kept. Undo: “Bring back” in the app view or “Reset everything” on the home screen – a factory reset restores it too."
@@ -748,6 +803,7 @@ object En : Txt {
         Outcome.RESTORED -> "brought back"
         Outcome.RESTORE_FAILED -> "bringing back failed"
         Outcome.NOT_PRESENT -> "not present"
+        Outcome.NOT_RESTORABLE -> "not removed (not a system app, would be final)"
         Outcome.PROTECTED -> "locked (system base)"
         Outcome.DEFAULT_APP -> "is the default app right now"
         Outcome.INVALID_NAME -> "invalid package name"
@@ -757,7 +813,7 @@ object En : Txt {
     override fun otherWaysTitle(n: Int) = if (n == 1) "Switch off the app another way?" else "Switch off $n apps another way?"
     override val otherWaysBody = "The phone does not let this app be switched off the normal way. The app tries these ways in order and stops at the first one that really works – each is checked on the phone:"
     override fun otherWaysSteps(owner: Boolean) = listOf(
-        "1. Remove for you – like Canta. The copy in the system and the data stay.",
+        "1. Remove for you – like Canta, system apps only. The copy in the system and the data stay.",
         if (owner) "2. Hide as device owner – a different path vendors often leave open."
         else "2. Hide as device owner – skipped because it is not set up (Help → Device owner).",
         "3. Suspend – pause, stop, no background work. The app can no longer be opened; weaker than freezing.",
@@ -771,6 +827,7 @@ object En : Txt {
     }
     override fun attemptLine(a: Attempt) = when {
         a.ok -> "✓ ${wayName(a.way)}"
+        a.skipped && a.way == Way.REMOVE -> "– ${wayName(a.way)}: skipped (not a system app, would be final)"
         a.skipped -> "– ${wayName(a.way)}: skipped (not set up)"
         a.phoneSays.isNotEmpty() -> "✗ ${wayName(a.way)} – phone says: ${a.phoneSays}"
         else -> "✗ ${wayName(a.way)} – ignored by the phone"
@@ -838,6 +895,7 @@ object En : Txt {
     override fun driftTitle(n: Int) = if (n == 1) "1 app is active again" else "$n apps are active again"
     override val driftBody = "You had frozen or removed these apps. Something – usually a system update – brought them back:"
     override val driftApply = "Apply again"
+    override val driftKeep = "Keep active"
     override val allGoodTitle = "Everything still as you set it"
     override val allGoodBody = "All apps you froze or removed are still off. It is worth checking here after a system update."
     override val startTitle = "Get started"
@@ -929,7 +987,7 @@ object En : Txt {
             listOf(
                 "Freezing (pm disable-user) is the default: the app stays installed but is switched off.",
                 "Some vendor apps cannot be frozen – the phone accepts the command and keeps the app active anyway (e.g. the vendor browser). The app then offers “Remove”.",
-                "Removing (pm uninstall -k --user) uninstalls the app for you only. The copy in the system and the app data stay. “Bring back” restores it, and so does a factory reset. The app Canta uses the same method.",
+                "Removing (pm uninstall -k --user) uninstalls the app for you only. The copy in the system and the app data stay. “Bring back” restores it, and so does a factory reset. The app Canta uses the same method. This only works for system apps: no copy would remain of apps you installed yourself, so it is not offered there.",
                 "Newer OxygenOS versions refuse removing some system apps as well (“only root can delete system app for a particular user”). Then “Other ways …” helps: removing, hiding as device owner (if set up, see below) and, as the last step, suspending.",
                 "Suspending (pm suspend, plus no background work and the “restricted” standby bucket) is weaker: the app cannot be opened and does not start on its own, but the system can still bind to it briefly. Without root there is nothing beyond this – Android refuses pm disable-until-used, pm hide and switching off single components to the shell user.",
             ),
@@ -946,14 +1004,14 @@ object En : Txt {
         HelpTopic(
             "After a system update",
             listOf(
-                "Updates sometimes re-enable apps or reinstall removed ones. The home screen shows this and offers “Apply again”.",
+                "Updates sometimes re-enable apps or reinstall removed ones. The home screen shows this and offers “Apply again”. With “Keep active” you keep them and are no longer reminded.",
                 "The telemetry locks can be reset as well – the “Telemetry” tab shows where they stand.",
             ),
         ),
         HelpTopic(
             "What the app never touches",
             listOf(
-                "Only the system base is locked: interface, settings, telephony service, installer and three system components. Without them the phone no longer boots or cannot be used.",
+                "Only the system base is locked: interface, settings, telephony service, permissions, network, installer and a few system components. Without them the phone no longer boots or cannot be used. Shizuku and this app itself are locked too – without them nothing could be undone.",
                 "Core apps such as phone, texts, contacts, calendar, Gmail and Gboard are on the “Caution” tab. You can switch them off if you have a replacement. The app only refuses while one of them is the default app – the same goes for any other keyboard, phone, SMS or launcher app.",
                 "Everything else is your call. Read the description, especially on the “Optional” list: the Private Safe, for example, is unreachable while frozen.",
             ),

@@ -33,6 +33,31 @@
   Deliberately not used: `pm disable-until-used`, `pm hide` and disabling single components – AOSP refuses all
   three to the shell user, so they cannot work through Shizuku/adb. **Not tested on a device.**
 
+- **Android app 0.4.0-alpha – fixes found in a full review** (checked against the AOSP 15 sources; **not yet
+  tested on a device**):
+  - **Releasing really lifts the background restriction.** App-ops were reset to `default`, which Android stores
+    as a mode of its own and treats as restricted; released apps stayed limited in the background. They are now set
+    to `allow`. On the first connection the app looks once for such leftovers – also those of the PC script, which
+    still resets to `default` – and repairs them (listed in the log).
+  - **"Remove" is only offered for system apps.** Android deletes an app the user installed completely, so the
+    promised "Bring back" could never work. "Other ways" skips that step for them.
+  - **Telemetry lock never hits a shared uid.** If the lock did not stick, it was set for the whole uid, which
+    vendor services may share with other system parts. Such a lock is taken back when locking or resetting again.
+  - A suspended app that was then frozen came back unusable after releasing it.
+  - The custom list no longer accepts Shizuku, this app itself or more packages the phone does not start without.
+  - If one default-app lookup fails, the others still protect their app; with several launchers and no default,
+    all of them are protected.
+  - Short messages (e.g. "Shizuku has to be connected") vanished at once and were never readable.
+  - A search kept filtering lists that were too short to show the search field.
+  - "Select all active" only ticks what search and filter show.
+  - New: stop a running batch (the rest stays ticked), "Keep active" for apps an update brought back, "Only active"
+    filter, retry button while connecting to Shizuku, hint when Shizuku no longer asks for permission, back key leads
+    to the home tab, tabs keep scroll position and search, bringing hidden apps back works without Shizuku as device
+    owner, result messages for import and export, app language selectable in the system settings (Android 13+).
+  - A command that hangs is given up after 60 s instead of blocking the app. The journal is written safely to
+    disk, and an unreadable one is kept as `state.json.broken`.
+  - Faster refresh (a few calls instead of several per app), "Add apps" opens at once with a loading indicator and
+    keeps clear of the keyboard, buttons wrap on narrow screens, no more purple dialogs before Android 12.
 - **Android app 0.3.3-alpha:** the picker's "Show system apps" switch is replaced by an origin filter – All apps /
   Only your apps / Only system apps – with counts; it combines with the state filter. Default is "All apps".
 - **Android app 0.3.2-alpha:** the "Add apps" picker can filter by state – All, Active, Frozen, Suspended,

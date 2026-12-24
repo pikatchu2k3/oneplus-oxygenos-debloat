@@ -11,8 +11,10 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Cleanup">
+        android:theme="@style/Theme.Cleanup"
+        tools:targetApi="33">
 
         <activity
             android:name=".MainActivity"

@@ -5,8 +5,8 @@ einfrieren, bei Bedarf für den Nutzer entfernen, Telemetrie-Dienste per App-Ops
 wieder zurücksetzen. Dazu kommen eine eigene Liste, Erklärungen zu jeder App und ein Status-Check
 nach System-Updates.
 
-**Stand: 0.3.0-alpha. Shizuku-Zugriff auf einem Gerät bestätigt; „Andere Wege“ und Geräteinhaber ungetestet.** Gebaut und mit Unit-Tests sowie
-Screenshot-Tests auf der JVM geprüft.
+**Stand: 0.4.0-alpha. Shizuku-Zugriff auf einem Gerät bestätigt; „Andere Wege“, Geräteinhaber und die Änderungen
+aus 0.4.0 sind dort noch ungetestet.** Gebaut und mit Unit-, Bedien- und Screenshot-Tests auf der JVM geprüft.
 
 ## Zugriffswege
 
@@ -25,7 +25,7 @@ nicht per `pm grant` setzen. Deshalb kann der Anzeige-Modus nichts ändern.
 ```
 cd android
 ./gradlew assembleDebug          # APK: app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest      # Logik-Tests gegen ein Fake-Telefon
+./gradlew testDebugUnitTest      # Logik-Tests gegen ein Fake-Telefon, Bedien-Tests der Oberfläche
 ./gradlew recordRoborazziDebug   # Screenshots nach app/build/outputs/roborazzi
 ```
 
@@ -57,6 +57,8 @@ gehört ein eigener, geheimer Schlüssel her; danach ist einmalig eine Neuinstal
   lassen sich nach einer Rückfrage einzeln einfrieren. Die App verweigert es, solange ein Paket die Standard-App für
   Tastatur, Telefon, SMS oder Startbildschirm ist (gilt für jedes Paket, auch aus der eigenen Liste). System-Basis
   und drei Systembausteine bleiben gesperrt (`"locked": true` im Katalog, festgelegt in `tools/gen_app_catalog.py`).
+  Zusätzlich sperrt die App weitere Pakete, ohne die das Telefon nicht richtig startet (`"essential"`, ebenfalls dort
+  festgelegt), sowie Shizuku und sich selbst – ohne die beiden ließe sich nichts mehr rückgängig machen.
 - **Aus** – alles, was auf dem Telefon deaktiviert oder für den Nutzer entfernt ist, egal wodurch. Daraus speisen
   sich auch die Zähler der Startseite.
 
@@ -85,6 +87,12 @@ Shizuku-als-ADB können diese Wege nie klappen. Ob Schritt 2 die OnePlus-Sperre 
 
 ## Bewusst anders als das Skript
 
+- **Entfernen nur bei System-Apps.** Von selbst installierten Apps bleibt nach `pm uninstall -k --user 0` keine Kopie,
+  Android löscht sie ganz und `pm install-existing` kann sie nicht zurückholen. Einfrieren geht weiterhin.
+- App-Ops werden mit `allow` zurückgesetzt, nicht mit `default`: Android speichert `default` als eigenen Modus und
+  behandelt alles außer `allow` als eingeschränkt (`AppStateTracker`). Reste früherer Versionen und des Skripts
+  sucht die App beim ersten Verbinden und hebt sie auf.
+- App-Ops je UID (`--uid`) setzt die App nur, wenn das Paket seine UID mit niemandem teilt.
 - Kein `com.android.shell`-Trick: Er ist unbelegt, und die App läuft über Shizuku selbst als Shell.
 - „Zurücksetzen“ betrifft nur, was die App selbst eingefroren oder entfernt hat (Journal).
 - Kern-Apps der „Nie anfassen“-Liste sind in der App abschaltbar (siehe oben); das Skript sperrt sie weiterhin.

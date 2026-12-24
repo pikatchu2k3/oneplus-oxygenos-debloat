@@ -343,6 +343,22 @@ def lists_from_bat(path):
         out[key] = m.group(1).split()
     return out
 
+# Locked in the app on top of the script's CRITICAL list. The app lets the user put any package on a list
+# of their own, so it has to know more of what a phone does not start or work without. Shizuku is in here
+# because without it the app could not undo anything any more.
+ESSENTIAL = [
+    "com.android.providers.settings",
+    "com.android.providers.telephony",
+    "com.android.server.telecom",
+    "com.android.permissioncontroller",
+    "com.google.android.permissioncontroller",
+    "com.android.networkstack",
+    "com.google.android.networkstack",
+    "com.android.providers.media.module",
+    "com.google.android.providers.media.module",
+    "moe.shizuku.privileged.api",
+]
+
 def main():
     bat = lists_from_bat("oneplus_cleanup.bat")
     packages = []
@@ -362,6 +378,7 @@ def main():
     catalog = {
         "version": 1,
         "critical": bat["CRITICAL"],
+        "essential": ESSENTIAL,
         "appOpsPackages": bat["APPOPS_LIST"],
         "appOps": ["RUN_ANY_IN_BACKGROUND", "RUN_IN_BACKGROUND", "WAKE_LOCK"],
         "packages": packages,

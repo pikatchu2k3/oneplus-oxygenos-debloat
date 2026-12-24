@@ -32,6 +32,11 @@ data class Catalog(
     val version: Int = 1,
     /** System base: launcher, SystemUI, phone, settings ... never frozen or removed. */
     val critical: List<String> = emptyList(),
+    /**
+     * Locked in the app only: more parts the phone does not start or work without, and Shizuku, which
+     * the app needs to undo anything. The script does not know the custom lists these could end up on.
+     */
+    val essential: List<String> = emptyList(),
     val appOpsPackages: List<String> = emptyList(),
     val appOps: List<String> = emptyList(),
     val packages: List<CatalogEntry> = emptyList(),
@@ -39,12 +44,14 @@ data class Catalog(
     fun ofKind(kind: ListKind): List<CatalogEntry> = packages.filter { it.kind == kind }
 
     /**
-     * Packages the app refuses to freeze or remove: the system base and the locked system
+     * Packages the app refuses to freeze or remove: the system base ([systemBase]) and the locked system
      * components. The replaceable core apps (dialer, keyboard ...) are not in here; they are
      * guarded by the "is it the current default app" check instead.
      */
     val protectedPackages: Set<String>
-        get() = critical.toSet() + ofKind(ListKind.NEVER).filter { it.locked }.map { it.id }
+        get() = systemBase.toSet() + ofKind(ListKind.NEVER).filter { it.locked }.map { it.id }
+
+    val systemBase: List<String> get() = critical + essential
 
     fun find(pkg: String): CatalogEntry? = packages.firstOrNull { it.id == pkg }
 
@@ -72,7 +79,8 @@ data class CustomList(
          * (lines starting with # are comments). Invalid names are dropped.
          */
         fun decode(text: String): List<String> {
-            val trimmed = text.trim()
+            // Windows editors like to put a byte order mark in front.
+            val trimmed = text.removePrefix("\uFEFF").trim()
             val names = if (trimmed.startsWith("{")) {
                 json.decodeFromString(serializer(), trimmed).packages
             } else {

@@ -40,6 +40,10 @@ class CatalogTest {
         assertTrue("com.android.systemui" in catalog.protectedPackages)
         assertTrue("com.oplus.sauhelper" in catalog.protectedPackages)
         assertTrue("com.google.android.overlay.modules.healthfitness.forframework" in catalog.protectedPackages)
+        // Without these the phone does not start properly, or nothing could be undone any more.
+        assertTrue("com.android.providers.settings" in catalog.protectedPackages)
+        assertTrue("moe.shizuku.privileged.api" in catalog.protectedPackages)
+        assertTrue(catalog.packages.none { !it.locked && it.id in catalog.protectedPackages })
         // Replaceable core apps are guarded by the default-app check instead of a hard lock.
         assertTrue("com.google.android.dialer" !in catalog.protectedPackages)
         assertTrue("com.google.android.inputmethod.latin" !in catalog.protectedPackages)
@@ -52,5 +56,8 @@ class CatalogTest {
         assertEquals(listOf("com.a.app", "com.b.app"), CustomList.decode(text))
         val plain = "# my list\ncom.a.app\n\ncom.b.app  # comment\nnot a package; rm -rf /\ncom.a.app\n"
         assertEquals(listOf("com.a.app", "com.b.app"), CustomList.decode(plain))
+        // Saved with a Windows editor: byte order mark and CRLF.
+        assertEquals(listOf("com.a.app", "com.b.app"), CustomList.decode("\uFEFF$text"))
+        assertEquals(listOf("com.a.app", "com.b.app"), CustomList.decode("\uFEFFcom.a.app\r\ncom.b.app\r\n"))
     }
 }

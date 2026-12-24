@@ -41,7 +41,6 @@ import io.github.pikatchu2k3.oneplusdebloat.core.OpStatus
 @Composable
 fun TelemetryScreen(ui: UiState, vm: MainViewModel, onOpenHelp: () -> Unit) {
     val t = LocalTxt.current
-    val sc = LocalStateColors.current
     val scheme = MaterialTheme.colorScheme
 
     Column(
@@ -60,7 +59,7 @@ fun TelemetryScreen(ui: UiState, vm: MainViewModel, onOpenHelp: () -> Unit) {
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             Button(onClick = { vm.setOps(true) }, enabled = ui.ready && !ui.opsBusy) { Text(t.opsBlock) }
             OutlinedButton(onClick = { vm.setOps(false) }, enabled = ui.ready && !ui.opsBusy) { Text(t.opsReset) }
             if (ui.opsBusy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)

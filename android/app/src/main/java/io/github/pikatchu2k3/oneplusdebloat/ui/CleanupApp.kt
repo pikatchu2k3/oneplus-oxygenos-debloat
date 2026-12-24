@@ -1,18 +1,21 @@
 package io.github.pikatchu2k3.oneplusdebloat.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -21,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -32,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -60,11 +65,24 @@ fun CleanupApp(vm: MainViewModel) {
         vm.refresh()
         onPauseOrDispose { }
     }
-    LaunchedEffect(ui.message) {
-        val message = ui.message ?: return@LaunchedEffect
-        vm.consumeMessage()
-        snackbar.showSnackbar(t.message(message))
+    // Consumed only after it was shown: doing it before restarts this effect and takes the snackbar away.
+    LaunchedEffect(ui.notice) {
+        val notice = ui.notice ?: return@LaunchedEffect
+        snackbar.showSnackbar(t.message(notice), duration = SnackbarDuration.Long)
+        vm.consumeNotice(notice)
     }
+    // Keeps scroll position, search text and filters of the tabs that are not on screen.
+    val tabStates = rememberSaveableStateHolder()
+
+    if (ui.pickerOpen) {
+        PickerScreen(
+            apps = ui.picker, already = ui.custom.toSet(), vm = vm,
+            onAdd = { vm.addCustom(it); vm.closePicker() },
+            onClose = vm::closePicker,
+        )
+        return
+    }
+    BackHandler(enabled = tab != Tab.HOME) { tab = Tab.HOME }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -76,7 +94,7 @@ fun CleanupApp(vm: MainViewModel) {
                 )
                 NavigationBarItem(
                     selected = tab == Tab.APPS, onClick = { tab = Tab.APPS },
-                    icon = { Icon(Icons.Filled.List, null) }, label = { Text(t.tabApps) },
+                    icon = { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text(t.tabApps) },
                 )
                 NavigationBarItem(
                     selected = tab == Tab.TELEMETRY, onClick = { tab = Tab.TELEMETRY },
@@ -89,26 +107,29 @@ fun CleanupApp(vm: MainViewModel) {
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            when (tab) {
-                Tab.HOME -> HomeScreen(
-                    ui = ui, vm = vm,
-                    onOpenList = { index -> listTab = index; tab = Tab.APPS },
-                    onOpenHelp = { tab = Tab.HELP },
-                    onDetail = { detail = it },
-                )
-                Tab.APPS -> AppsScreen(
-                    ui = ui, vm = vm, listTab = listTab,
-                    onListTab = { listTab = it },
-                    onDetail = { detail = it },
-                )
-                Tab.TELEMETRY -> TelemetryScreen(ui = ui, vm = vm, onOpenHelp = { tab = Tab.HELP })
-                Tab.HELP -> HelpScreen(ui = ui, vm = vm)
+        // The window no longer shrinks for the keyboard (edge-to-edge), so the content has to make room.
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+            tabStates.SaveableStateProvider(tab) {
+                when (tab) {
+                    Tab.HOME -> HomeScreen(
+                        ui = ui, vm = vm,
+                        onOpenList = { index -> listTab = index; tab = Tab.APPS },
+                        onOpenHelp = { tab = Tab.HELP },
+                        onDetail = { detail = it },
+                    )
+                    Tab.APPS -> AppsScreen(
+                        ui = ui, vm = vm, listTab = listTab,
+                        onListTab = { listTab = it },
+                        onDetail = { detail = it },
+                    )
+                    Tab.TELEMETRY -> TelemetryScreen(ui = ui, vm = vm, onOpenHelp = { tab = Tab.HELP })
+                    Tab.HELP -> HelpScreen(ui = ui, vm = vm)
+                }
             }
         }
     }
 
-    ui.progress?.let { ProgressDialog(it) }
+    ui.progress?.let { ProgressDialog(it, onStop = vm::stopBatch) }
 
     ui.report?.let { report ->
         ReportDialog(
@@ -139,9 +160,9 @@ fun CleanupApp(vm: MainViewModel) {
     }
 
     detail?.let { pkg ->
+        // Missing only while the phone is still being read, e.g. after Android restarted the app.
         val row = ui.rows[pkg]
-        if (row == null) detail = null
-        else DetailSheet(
+        if (row != null) DetailSheet(
             row = row, ui = ui, vm = vm,
             onDismiss = { detail = null },
             onFreeze = { if (row.isCaution) caution = pkg to CautionAction.FREEZE else vm.freeze(listOf(pkg)) },
@@ -180,11 +201,17 @@ fun CleanupApp(vm: MainViewModel) {
 private enum class CautionAction { FREEZE, REMOVE, OTHER_WAYS }
 
 @Composable
-private fun ProgressDialog(progress: Progress) {
+private fun ProgressDialog(progress: Progress, onStop: () -> Unit) {
     val t = LocalTxt.current
     AlertDialog(
         onDismissRequest = { },
-        confirmButton = { },
+        confirmButton = {
+            if (progress.total > 1) {
+                TextButton(onClick = onStop, enabled = !progress.stopping) {
+                    Text(if (progress.stopping) t.stopping else t.stop)
+                }
+            }
+        },
         title = { Text(t.progressTitle(progress.kind)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -214,6 +241,7 @@ internal fun ReportDialog(report: Report, ui: UiState, onDismiss: () -> Unit, on
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 for (line in t.reportLines(report)) Text(line)
+                if (report.notDone > 0) Text(t.reportNotDone(report.notDone), fontWeight = FontWeight.SemiBold)
                 if (ignored.isNotEmpty()) {
                     Text(t.reportIgnoredTitle(ignored.size), fontWeight = FontWeight.SemiBold)
                     Text(t.reportIgnoredBody, style = MaterialTheme.typography.bodyMedium)
@@ -242,6 +270,9 @@ internal fun ReportDialog(report: Report, ui: UiState, onDismiss: () -> Unit, on
                     for (r in report.failed) {
                         FailureLine(ui.rows[r.pkg]?.label ?: r.pkg, r.pkg, r.phoneSays.ifEmpty { t.outcome(r.outcome) })
                     }
+                }
+                if (report.count(Outcome.NOT_RESTORABLE) > 0) {
+                    Text(t.reportNotRestorable(report.count(Outcome.NOT_RESTORABLE)), style = MaterialTheme.typography.bodyMedium)
                 }
                 if (report.count(Outcome.DEFAULT_APP) > 0) {
                     Text(t.reportDefaultApp(report.count(Outcome.DEFAULT_APP)), style = MaterialTheme.typography.bodyMedium)
