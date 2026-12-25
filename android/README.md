@@ -5,7 +5,7 @@ einfrieren, bei Bedarf für den Nutzer entfernen, Telemetrie-Dienste per App-Ops
 wieder zurücksetzen. Dazu kommen eine eigene Liste, Erklärungen zu jeder App und ein Status-Check
 nach System-Updates.
 
-**Stand: 0.4.0-alpha. Shizuku-Zugriff auf einem Gerät bestätigt; „Andere Wege“, Geräteinhaber und die Änderungen
+**Stand: 0.4.1-alpha. Shizuku-Zugriff auf einem Gerät bestätigt; „Andere Wege“, Geräteinhaber und die Änderungen
 aus 0.4.0 sind dort noch ungetestet.** Gebaut und mit Unit-, Bedien- und Screenshot-Tests auf der JVM geprüft.
 
 ## Zugriffswege
