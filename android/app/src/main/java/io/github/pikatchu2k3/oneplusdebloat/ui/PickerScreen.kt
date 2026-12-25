@@ -207,12 +207,16 @@ internal fun PickerScreen(
                         AppIcon(app.pkg, app.label, vm, size = 36.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            PackageName(app.pkg)
-                        }
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            if (app.state != PkgState.ACTIVE) StateChip(app.state)
-                            if (app.isSystem) Pill(t.systemApp, MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(app.label, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    if (app.state != PkgState.ACTIVE) StateChip(app.state)
+                                    if (app.isSystem) Pill(t.systemApp, MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            // Full width and room to wrap: system overlays differ only at the end of their long names.
+                            // Two lines do for nearly all of them, three for the longest with a large font.
+                            PackageName(app.pkg, maxLines = 3)
                         }
                     }
                 }

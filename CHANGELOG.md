@@ -36,6 +36,7 @@
 - **Android app 0.4.1-alpha:** in "Add apps" the intro and the filters now scroll away together with the apps. They
   used to stay in place and left the list only a few rows on phones with a large font or display size. The title
   and the search field stay visible, and while typing the matches move up right below the search field.
+  Long package names use the full width and wrap there, so that system overlays can be told apart.
 - **Android app 0.4.0-alpha – fixes found in a full review** (checked against the AOSP 15 sources; **not yet
   tested on a device**):
   - **Releasing really lifts the background restriction.** App-ops were reset to `default`, which Android stores

@@ -128,13 +128,13 @@ fun InfoCard(
 }
 
 @Composable
-fun PackageName(pkg: String, modifier: Modifier = Modifier) {
+fun PackageName(pkg: String, modifier: Modifier = Modifier, maxLines: Int = 1) {
     Text(
         text = pkg,
         style = MaterialTheme.typography.bodySmall,
         fontFamily = FontFamily.Monospace,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier,
     )
